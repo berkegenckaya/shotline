@@ -17,6 +17,24 @@ type Athlete struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
+type ChatConversation struct {
+	ID        uuid.UUID `json:"id"`
+	AthleteID uuid.UUID `json:"athlete_id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type ChatMessage struct {
+	ConversationID uuid.UUID `json:"conversation_id"`
+	Seq            int32     `json:"seq"`
+	Role           string    `json:"role"`
+	Content        []byte    `json:"content"`
+	Model          *string   `json:"model"`
+	InputTokens    *int32    `json:"input_tokens"`
+	OutputTokens   *int32    `json:"output_tokens"`
+	CostUsd        *float64  `json:"cost_usd"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
 type Device struct {
 	ID         uuid.UUID  `json:"id"`
 	AthleteID  uuid.UUID  `json:"athlete_id"`
