@@ -1,7 +1,7 @@
 # 16. OpenTelemetry traces carried through the outbox
 
-- Status: Proposed
-- Date: 2026-12-02
+- Status: Accepted (traces); metrics deferred
+- Date: 2026-12-02, accepted 2026-12-03
 
 ## Context
 
@@ -55,3 +55,19 @@ possibly on another instance.
   reaches the same place and works locally with Jaeger.
 - **Logs only, with a correlation id.** Cheaper, but gives no timing
   breakdown and no view across hops without a log query per step.
+
+## Status of the decision (2026-12-03)
+
+Traces are in place as decided: HTTP spans named by route, the
+traceparent carried in outbox attributes, a relay span per batch linking
+to the requests it serves, consumer spans continuing them, model and tool
+spans with tokens and cost (GenAI attribute names), and trace ids on log
+lines in the fields Cloud Logging links to Cloud Trace. One trace shows a
+shot from the HTTP request to the stored metrics, and a session's close
+down to the coaching call.
+
+Metrics are deferred to the deployment phase. Locally nothing would
+receive them (Jaeger takes traces only), and the numbers that matter are
+already on spans and log lines; they become metrics once Cloud
+Monitoring is there to chart and alert on them.
+
