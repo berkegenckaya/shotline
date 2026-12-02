@@ -40,13 +40,11 @@ func (Fake) Summarize(_ context.Context, in Input) (Result, error) {
 			Headline: fmt.Sprintf("%d shots with %d clubs.", in.Shots(), len(in.Session)),
 			Strengths: []Note{{
 				Club: best.Club,
-				Note: fmt.Sprintf("%s was your straightest club: %.0f yd of spread.",
-					ClubName(best.Club), yd(spread(best))),
+				Note: fmt.Sprintf("Your straightest club today: %.0f yd of spread.", yd(spread(best))),
 			}},
 			Focus: []Drill{{
 				Club: worst.Club,
-				Issue: fmt.Sprintf("%s spread %.0f yd left to right.",
-					ClubName(worst.Club), yd(spread(worst))),
+				Issue: fmt.Sprintf("Your widest club today: %.0f yd of spread.", yd(spread(worst))),
 				Drill: "Lay an alignment stick on the target line and hit ten balls, " +
 					"counting how many finish within five yards of it.",
 			}},
