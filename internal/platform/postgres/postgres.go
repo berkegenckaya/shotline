@@ -17,6 +17,8 @@ func Connect(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
+	// Timestamps leave the API in UTC regardless of the server's zone.
+	cfg.ConnConfig.RuntimeParams["timezone"] = "UTC"
 	cfg.MaxConnLifetime = 30 * time.Minute
 	cfg.HealthCheckPeriod = 30 * time.Second
 
