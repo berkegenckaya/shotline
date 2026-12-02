@@ -21,3 +21,4 @@ Short records of significant decisions: the context, what was decided, and what 
 | [0015](0015-coach-chat-agent-loop-hosted-in-the-service.md) | Coach chat: an agent loop hosted in the service | Accepted |
 | [0016](0016-opentelemetry-traces-carried-through-the-outbox.md) | OpenTelemetry traces carried through the outbox | Accepted |
 | [0017](0017-host-the-public-demo-on-vercel-and-neon.md) | Host the public demo on Vercel and Neon | Accepted |
+| [0018](0018-hand-written-openapi-checked-against-the-routes.md) | A hand-written OpenAPI description, checked against the routes | Accepted |
