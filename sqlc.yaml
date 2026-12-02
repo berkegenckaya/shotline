@@ -27,3 +27,8 @@ sql:
               import: time
               type: Time
               pointer: true
+          - db_type: pg_catalog.float8
+            nullable: true
+            go_type:
+              type: float64
+              pointer: true
