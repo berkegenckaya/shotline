@@ -87,17 +87,49 @@
   .coach .drill::before { content: "Try this: "; font-weight: 700; color: var(--ink); }
   .coach .skipped { color: var(--ink-soft); margin: 10px 0 0; }
 
-  .chat .msgs { display: grid; gap: 10px; margin: 14px 0 12px; max-height: 340px; overflow-y: auto; }
+  .chat .msgs { display: grid; gap: 12px; margin: 14px 0 12px; max-height: 420px; overflow-y: auto; }
   .chat .msgs:empty { display: none; }
   .chat .q { justify-self: end; max-width: 85%; background: var(--turf); color: var(--sign); padding: 8px 12px;
              border-radius: 12px 12px 2px 12px; white-space: pre-wrap; }
-  .chat .a { max-width: 95%; white-space: pre-wrap; text-wrap: pretty; }
-  .chat .a.failed { color: var(--stop); }
-  .chat .steps { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
-  .chat .steps span { font-size: 12px; font-weight: 600; color: var(--ink-soft); background: var(--line-soft);
-                      padding: 2px 8px; border-radius: 999px; }
-  .chat .steps span[data-state=running]::after { content: "…"; }
-  .chat .steps span[data-state=failed] { color: var(--stop); }
+  .chat .a { max-width: 95%; display: grid; gap: 8px; }
+  .chat .a .text { white-space: pre-wrap; text-wrap: pretty; }
+  .chat .a .text:empty { display: none; }
+  .chat .a.failed .text { color: var(--stop); }
+  /* a caret while the reply is still arriving */
+  .chat .a.streaming .text:not(:empty)::after { content: ""; display: inline-block; width: 2px; height: 1em;
+      margin-left: 2px; vertical-align: -2px; background: var(--ink); animation: caret 1s steps(1) infinite; }
+  @keyframes caret { 50% { opacity: 0; } }
+
+  /* "thinking" until the first word or tool shows up */
+  .chat .thinking { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-soft); font-size: 13px; font-weight: 600; }
+  .chat .thinking i { display: inline-flex; gap: 4px; }
+  .chat .thinking i b { width: 6px; height: 6px; border-radius: 50%; background: var(--green); animation: hop 1.2s infinite ease-in-out; }
+  .chat .thinking i b:nth-child(2) { animation-delay: .15s; }
+  .chat .thinking i b:nth-child(3) { animation-delay: .3s; }
+  @keyframes hop { 0%, 60%, 100% { transform: translateY(0); opacity: .35; } 30% { transform: translateY(-4px); opacity: 1; } }
+
+  /* one card per tool call */
+  .chat .tools { display: grid; gap: 6px; }
+  .chat .tools:empty { display: none; }
+  .chat .tool { display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 2px 10px;
+                padding: 7px 10px; border: 1px solid var(--line-soft); border-radius: 10px; background: #fff; }
+  .chat .tool .ico { grid-row: span 2; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+                     background: rgba(46,117,70,.12); color: var(--green); }
+  .chat .tool .ico svg { width: 16px; height: 16px; }
+  .chat .tool .name { font-size: 13px; font-weight: 700; color: var(--ink); }
+  .chat .tool .what { grid-column: 2; font-size: 12px; color: var(--ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat .tool .state { grid-row: 1 / span 2; grid-column: 3; display: inline-flex; align-items: center; gap: 6px;
+                       font-size: 12px; font-weight: 600; color: var(--ink-soft); white-space: nowrap; }
+  .chat .tool .state svg { width: 14px; height: 14px; }
+  .chat .tool[data-state=running] .state::before { content: ""; width: 12px; height: 12px; border-radius: 50%;
+      border: 2px solid var(--line-soft); border-top-color: var(--green); animation: spin .8s linear infinite; }
+  .chat .tool[data-state=done] .state { color: var(--green); }
+  .chat .tool[data-state=failed] { border-color: rgba(224,71,47,.35); }
+  .chat .tool[data-state=failed] .state { color: var(--stop); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    .chat .thinking i b, .chat .tool[data-state=running] .state::before, .chat .a.streaming .text::after { animation: none; }
+  }
   .chat form { display: flex; gap: 8px; }
   .chat input { flex: 1; min-width: 0; font: 15px var(--text); color: var(--ink); padding: 9px 12px;
                 border: 1px solid var(--line-soft); border-radius: 999px; background: #fff; }
@@ -575,10 +607,65 @@ const chatToken = (() => {
   }
   return sessionStorage.getItem(chatKey + ".token") || "";
 })();
-const TOOL_LABELS = {
-  list_sessions: "Finding sessions", get_session_summary: "Reading the notes", get_club_stats: "Club numbers",
-  compare_sessions: "Comparing sessions", get_shots: "Looking at shots",
+// How each tool looks in the chat: a name and a 16x16 icon (SVG path).
+const TOOLS = {
+  list_sessions:       { name: "Your sessions",     icon: "M3 4h10v9H3zM3 7h10M6 2v3M10 2v3" },
+  get_session_summary: { name: "Coach's notes",     icon: "M4 2h8v12H4zM6 5h4M6 8h4M6 11h2" },
+  get_club_stats:      { name: "Club numbers",      icon: "M3 13V8M8 13V3M13 13V6M2 13.5h12" },
+  compare_sessions:    { name: "Session vs session", icon: "M2 5h9M8 2l3 3-3 3M14 11H5M8 8l-3 3 3 3" },
+  get_shots:           { name: "Single shots",      icon: "M8 8m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0M8 1v2M8 13v2M1 8h2M13 8h2" },
 };
+const CHECK = "M3 8.5l3 3 7-7";
+
+// What a call asked for, in words: "7 iron · this session · since 1 Dec".
+function describeArgs(args) {
+  if (!args) return "";
+  const day = d => new Date(d + "T00:00:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
+  const short = id => id === sessionId ? "this session" : `session ${String(id).slice(0, 8)}`;
+  const parts = [];
+  if (args.club) parts.push(clubName(args.club));
+  if (args.session_id) parts.push(short(args.session_id));
+  if (args.session_a && args.session_b) parts.push(`${short(args.session_a)} vs ${short(args.session_b)}`);
+  if (args.since && args.until) parts.push(`${day(args.since)} to ${day(args.until)}`);
+  else if (args.since) parts.push(`since ${day(args.since)}`);
+  else if (args.until) parts.push(`until ${day(args.until)}`);
+  if (args.limit) parts.push(`last ${args.limit}`);
+  return parts.join(" · ") || (args.club === null ? "all clubs" : "");
+}
+
+function toolCard(name, args) {
+  const t = TOOLS[name] || { name, icon: "M8 3v10M3 8h10" };
+  const card = el("div", { className: "tool" },
+    el("span", { className: "ico" }),
+    el("span", { className: "name", textContent: t.name }),
+    el("span", { className: "what", textContent: describeArgs(args) || "everything" }),
+    el("span", { className: "state" }));
+  const icon = S("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" });
+  icon.append(S("path", { d: t.icon, fill: "none", stroke: "currentColor",
+    "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+  card.firstChild.append(icon);
+  setToolState(card, "running");
+  return card;
+}
+
+function setToolState(card, state, detail) {
+  card.dataset.state = state;
+  const st = card.querySelector(".state");
+  if (state === "running") st.replaceChildren("Looking");
+  else if (state === "done") {
+    const svg = S("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" });
+    svg.append(S("path", { d: CHECK, fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+    st.replaceChildren(svg, detail || "Done");
+  } else {
+    st.replaceChildren("Failed");
+    if (detail) card.title = detail;
+  }
+}
+
+function thinking(label) {
+  return el("span", { className: "thinking", role: "status" },
+    el("i", {}, el("b"), el("b"), el("b")), el("span", { textContent: label }));
+}
 let conversation = sessionStorage.getItem(chatKey + ".conversation");
 
 async function chatFetch(path, opts = {}) {
@@ -595,8 +682,8 @@ async function chatFetch(path, opts = {}) {
 
 function chatBubble(role, text) {
   const n = el("div", { className: role === "user" ? "q" : "a" });
-  if (role !== "user") n.append(el("div", { className: "steps" }));
-  n.append(el("span", { className: "text", textContent: text || "" }));
+  if (role !== "user") n.append(el("div", { className: "tools" }));
+  n.append(el("div", { className: "text", textContent: text || "" }));
   $("chat-msgs").append(n);
   $("chat-msgs").scrollTop = $("chat-msgs").scrollHeight;
   return n;
@@ -606,7 +693,19 @@ async function loadConversation() {
   if (conversation) {
     try {
       const h = await (await chatFetch(`/v1/chat/conversations/${encodeURIComponent(conversation)}`)).json();
-      for (const m of h.messages) if (m.text) chatBubble(m.role, m.text);
+      // One answer can span several assistant messages (tool calls, then
+      // text); they share one bubble, as they did when it was live.
+      let bubble = null;
+      for (const m of h.messages) {
+        if (m.role === "user") { chatBubble("user", m.text); bubble = null; continue; }
+        bubble = bubble || chatBubble("assistant", "");
+        for (const t of m.tools || []) {
+          const card = toolCard(t.name, t.args);
+          setToolState(card, t.failed ? "failed" : "done", t.summary);
+          bubble.querySelector(".tools").append(card);
+        }
+        if (m.text) bubble.querySelector(".text").textContent = m.text;
+      }
       return;
     } catch (e) {
       if (e.status === 401) throw e;
@@ -643,31 +742,42 @@ async function* sseEvents(res) {
 
 async function ask(question) {
   chatBubble("user", question);
-  const bubble = chatBubble("assistant", ""), text = bubble.querySelector(".text"), steps = bubble.querySelector(".steps");
-  const running = new Map();
+  const bubble = chatBubble("assistant", ""), text = bubble.querySelector(".text"), tools = bubble.querySelector(".tools");
+  const cards = new Map(); // tool call id -> card
+  let wait = thinking("Thinking");
+  bubble.insertBefore(wait, text);
+  const settle = () => { if (wait) { wait.remove(); wait = null; } };
+  bubble.classList.add("streaming");
   $("chat-send").disabled = true; $("chat-note").textContent = "";
   try {
     const res = await chatFetch(`/v1/chat/conversations/${encodeURIComponent(conversation)}/messages`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: question }),
     });
     for await (const { event, data } of sseEvents(res)) {
-      if (event === "text") text.textContent += data.text;
+      if (event === "text") { settle(); text.textContent += data.text; }
       else if (event === "tool_start") {
-        const chip = el("span", { textContent: TOOL_LABELS[data.tool] || data.tool });
-        chip.dataset.state = "running";
-        (running.get(data.tool) || running.set(data.tool, []).get(data.tool)).push(chip);
-        steps.append(chip);
+        settle();
+        const card = toolCard(data.tool, data.args);
+        cards.set(data.id, card);
+        tools.append(card);
       } else if (event === "tool_end") {
-        const chip = (running.get(data.tool) || []).shift();
-        if (chip) { chip.dataset.state = data.error ? "failed" : "done"; if (data.error) chip.title = data.error; }
-      } else if (event === "done") text.textContent = data.text;
-      else if (event === "error") { bubble.classList.add("failed"); text.textContent = data.error; }
+        const card = cards.get(data.id);
+        if (card) setToolState(card, data.error ? "failed" : "done", data.error || data.summary);
+        // Tools done, the model is reading their results: say so until it writes.
+        if (!wait && !text.textContent && ![...cards.values()].some(c => c.dataset.state === "running")) {
+          wait = thinking("Reading the numbers"); bubble.insertBefore(wait, text);
+        }
+      } else if (event === "done") { settle(); text.textContent = data.text; }
+      else if (event === "error") { settle(); bubble.classList.add("failed"); text.textContent = data.error; }
       $("chat-msgs").scrollTop = $("chat-msgs").scrollHeight;
     }
   } catch (e) {
+    settle();
     bubble.classList.add("failed");
     text.textContent = e.status === 401 ? "This chat link has expired. Ask for a new watch link." : e.message;
   } finally {
+    settle();
+    bubble.classList.remove("streaming");
     $("chat-send").disabled = false;
   }
 }
