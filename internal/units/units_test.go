@@ -26,3 +26,20 @@ func TestMphToMps(t *testing.T) {
 	}
 
 }
+
+func TestMetresToYards(t *testing.T) {
+	if got := MetresToYards(0.9144); math.Abs(got-1) > 1e-12 {
+		t.Errorf("MetresToYards(0.9144) = %v, want 1", got)
+	}
+	if got := MetresToYards(137.16); math.Abs(got-150) > 1e-9 {
+		t.Errorf("MetresToYards(137.16) = %v, want 150", got)
+	}
+}
+
+func TestMpsToMphRoundTrip(t *testing.T) {
+	for _, mph := range []float64{0, 1, 99.5, 180} {
+		if got := MpsToMph(MphToMps(mph)); math.Abs(got-mph) > 1e-9 {
+			t.Errorf("MpsToMph(MphToMps(%v)) = %v", mph, got)
+		}
+	}
+}
