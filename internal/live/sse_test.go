@@ -191,6 +191,26 @@ func TestStream(t *testing.T) {
 		}
 	})
 
+	t.Run("watch page is served with a link from the token response", func(t *testing.T) {
+		_, body := issue(key, session.ID)
+		want := "/watch/" + session.ID.String() + "?token=" + body["token"]
+		if body["watch_url"] != want {
+			t.Fatalf("watch_url = %q, want %q", body["watch_url"], want)
+		}
+		page := open(body["watch_url"]) //nolint:bodyclose // closed in open's cleanup
+		if page.StatusCode != http.StatusOK || !strings.HasPrefix(page.Header.Get("Content-Type"), "text/html") {
+			t.Fatalf("status %d, content type %q", page.StatusCode, page.Header.Get("Content-Type"))
+		}
+		// The token sits in the URL: it must not leak through Referer, and
+		// the page must not be able to load or send anything elsewhere.
+		if got := page.Header.Get("Referrer-Policy"); got != "no-referrer" {
+			t.Errorf("Referrer-Policy = %q, want no-referrer", got)
+		}
+		if csp := page.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "connect-src 'self'") {
+			t.Errorf("Content-Security-Policy = %q", csp)
+		}
+	})
+
 	t.Run("server shutdown ends open streams", func(t *testing.T) {
 		_, body := issue(key, session.ID)
 		events := readEvents(open(body["stream_url"])) //nolint:bodyclose // closed in open's cleanup

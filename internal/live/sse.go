@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	_ "embed" // for go:embed
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,11 +41,32 @@ func NewHandler(hub *Hub, st *stats.Service, tokens *Tokens, log *slog.Logger, d
 	return &Handler{hub: hub, stats: st, tokens: tokens, log: log, done: done, Heartbeat: 15 * time.Second}
 }
 
+// watchPage is a single dependency-free page that renders a live session.
+// It is compiled into the binary, so there is no separate frontend to deploy.
+//
+//go:embed web/watch.html
+var watchPage []byte
+
 // Register mounts the live routes. Issuing a watch token needs a device
 // key; watching needs only the token.
 func (h *Handler) Register(mux *http.ServeMux, finder auth.DeviceFinder) {
 	mux.Handle("POST /v1/sessions/{id}/watch-token", auth.Middleware(finder)(http.HandlerFunc(h.issueToken)))
 	mux.HandleFunc("GET /v1/sessions/{id}/live", h.stream)
+	mux.HandleFunc("GET /watch/{id}", h.page)
+}
+
+// page serves the watch page; it reads the session id from the path and
+// the token from the query string itself.
+func (h *Handler) page(w http.ResponseWriter, _ *http.Request) {
+	hd := w.Header()
+	hd.Set("Content-Type", "text/html; charset=utf-8")
+	hd.Set("Cache-Control", "no-cache")
+	// The token is in the URL: never send it on in a Referer header.
+	hd.Set("Referrer-Policy", "no-referrer")
+	// The page loads nothing from anywhere else and only talks to us.
+	hd.Set("Content-Security-Policy",
+		"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")
+	_, _ = w.Write(watchPage)
 }
 
 func (h *Handler) issueToken(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +94,7 @@ func (h *Handler) issueToken(w http.ResponseWriter, r *http.Request) {
 		"token":      token,
 		"expires_at": exp,
 		"stream_url": "/v1/sessions/" + sessionID.String() + "/live?token=" + token,
+		"watch_url":  "/watch/" + sessionID.String() + "?token=" + token,
 	})
 }
 

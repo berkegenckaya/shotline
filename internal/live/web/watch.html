@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shotline · live session</title>
+<style>
+  :root {
+    --bg: #0b130f; --panel: #111c16; --line: #1e2d25; --line-2: #2a3d32;
+    --text: #e7efe9; --muted: #8aa293; --faint: #55695c;
+    --live: #b6f24a; --warn: #f5b93b; --bad: #f2665a;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 var(--sans); }
+  .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
+
+  header { display: flex; align-items: center; gap: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+  .brand { font-weight: 700; letter-spacing: -0.02em; font-size: 18px; }
+  .brand span { color: var(--live); }
+  .meta { color: var(--muted); font-size: 13px; }
+  .spacer { flex: 1; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 999px;
+          border: 1px solid var(--line-2); font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+  .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+  .pill[data-state=live] i { background: var(--live); animation: beat 1.6s infinite; }
+  .pill[data-state=closed] i { background: var(--bad); }
+  @keyframes beat { 0%,100% { box-shadow: 0 0 0 0 rgba(182,242,74,.6); } 50% { box-shadow: 0 0 0 6px rgba(182,242,74,0); } }
+  .units { display: inline-flex; border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; }
+  .units button { background: none; border: 0; color: var(--muted); padding: 5px 10px; font: 600 12px var(--sans); cursor: pointer; }
+  .units button[aria-pressed=true] { background: var(--line-2); color: var(--text); }
+
+  .hero { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 28px; padding: 24px 0; border-bottom: 1px solid var(--line); }
+  .carry .label { color: var(--muted); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
+  .carry .big { font: 700 88px/1 var(--mono); letter-spacing: -0.04em; margin: 6px 0 4px; }
+  .carry .big small { font-size: 22px; color: var(--muted); font-weight: 500; margin-left: 6px; letter-spacing: 0; }
+  .carry .sub { color: var(--muted); }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font: 700 12px var(--mono); color: #0b130f; text-transform: uppercase; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; align-self: center; }
+  .stat { background: var(--panel); padding: 14px 16px; }
+  .stat .k { color: var(--muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+  .stat .v { font: 600 24px var(--mono); margin-top: 4px; }
+  .stat .v small { font-size: 12px; color: var(--muted); margin-left: 3px; font-weight: 500; }
+  .flash { animation: flash .9s ease-out; }
+  @keyframes flash { from { color: var(--live); } }
+
+  .grid { display: grid; grid-template-columns: minmax(320px, 420px) 1fr; gap: 20px; padding-top: 20px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
+  .panel h2 { margin: 0 0 12px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; display: flex; justify-content: space-between; }
+  .panel h2 em { font-style: normal; color: var(--faint); text-transform: none; letter-spacing: 0; }
+  svg { display: block; width: 100%; height: auto; }
+  svg text { font: 10px var(--mono); fill: var(--faint); }
+  .right { display: grid; gap: 20px; align-content: start; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: right; color: var(--faint); font-weight: 600; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; padding: 6px 8px; border-bottom: 1px solid var(--line-2); }
+  td { text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+  tbody tr.new { animation: rowin 1.2s ease-out; }
+  @keyframes rowin { from { background: rgba(182,242,74,.12); } }
+  td.pending { color: var(--faint); font-style: italic; }
+  .log { margin-top: 20px; }
+  .empty { color: var(--muted); padding: 28px 0; text-align: center; }
+  @media (max-width: 900px) { .hero, .grid { grid-template-columns: 1fr; } .stats { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">shot<span>line</span></div>
+    <div class="meta">session <span class="num" id="sid">…</span> · <span class="num" id="count">0</span> shots</div>
+    <div class="spacer"></div>
+    <div class="units" role="group" aria-label="Units">
+      <button id="u-imp" aria-pressed="true">yd · mph</button><button id="u-met" aria-pressed="false">m · m/s</button>
+    </div>
+    <div class="pill" id="status" data-state="connecting"><i></i><span>connecting</span></div>
+  </header>
+
+  <section class="hero">
+    <div class="carry">
+      <div class="label">Carry · last shot <span id="hero-club"></span></div>
+      <div class="big"><span id="hero-carry">—</span><small id="hero-unit"></small></div>
+      <div class="sub" id="hero-sub">Waiting for the first shot…</div>
+    </div>
+    <div class="stats" id="stats"></div>
+  </section>
+
+  <section class="grid">
+    <div class="panel">
+      <h2>Dispersion <em>top-down, landing points</em></h2>
+      <svg id="range" viewBox="0 0 400 520" role="img" aria-label="Landing points seen from above"></svg>
+    </div>
+    <div class="right">
+      <div class="panel">
+        <h2>Ball flight <em>side view, height exaggerated</em></h2>
+        <svg id="flight" viewBox="0 0 640 200" role="img" aria-label="Ball flight from the side"></svg>
+      </div>
+      <div class="panel">
+        <h2>By club <em>processed shots</em></h2>
+        <table><thead><tr><th>Club</th><th>Shots</th><th>Carry</th><th>Total</th><th>Ball spd</th><th>Spread ±</th></tr></thead>
+        <tbody id="clubs"></tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel log">
+    <h2>Shots <em>newest first</em></h2>
+    <table><thead><tr><th>#</th><th>Club</th><th>Ball spd</th><th>Launch</th><th>Spin</th><th>Carry</th><th>Total</th><th>Apex</th><th>Side</th></tr></thead>
+    <tbody id="log"></tbody></table>
+    <div class="empty" id="log-empty">No shots yet.</div>
+  </section>
+</main>
+
+<script>
+"use strict";
+// Everything is built with textContent / createElementNS, never innerHTML,
+// so nothing from the stream is ever interpreted as markup.
+
+const CLUB_COLORS = { dr: "#f5a524", "3w": "#fb7c3c", "5w": "#fb923c", hy: "#facc15",
+  "3i": "#7dd3fc", "4i": "#60c5f7", "5i": "#38bdf8", "6i": "#22c5d8", "7i": "#2dd4bf", "8i": "#34d399", "9i": "#a3e635",
+  pw: "#c084fc", gw: "#e879f9", sw: "#f472b6", lw: "#fb7185" };
+const color = c => CLUB_COLORS[c] || "#cbd5e1";
+
+const UNITS = {
+  imperial: { dist: m => m * 1.09361, distU: "yd", speed: v => v * 2.23694, speedU: "mph", step: 50 },
+  metric:   { dist: m => m,           distU: "m",  speed: v => v,           speedU: "m/s", step: 50 },
+};
+let units = UNITS[localStorage.getItem("shotline.units") || "imperial"] || UNITS.imperial;
+
+const parts = location.pathname.split("/");
+const sessionId = parts[parts.length - 1];
+const token = new URLSearchParams(location.search).get("token") || "";
+const shots = new Map();          // shot id -> shot; upserted, the stream may repeat one
+let latestId = null, ready = false;
+
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
+const svgEl = (tag, attrs = {}) => { const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
+const fmt = (v, d = 1) => v == null || Number.isNaN(v) ? "—" : v.toFixed(d);
+
+$("sid").textContent = sessionId.slice(0, 8);
+
+function setStatus(state, text) { $("status").dataset.state = state; $("status").lastElementChild.textContent = text; }
+
+// ---- stream ---------------------------------------------------------------
+function connect() {
+  const es = new EventSource(`/v1/sessions/${encodeURIComponent(sessionId)}/live?token=${encodeURIComponent(token)}`);
+  es.addEventListener("shot", e => {
+    const shot = JSON.parse(e.data);
+    const isNew = !shots.has(shot.id) || (!shots.get(shot.id).metrics && shot.metrics);
+    shots.set(shot.id, shot);
+    if (ready && isNew) latestId = shot.id;
+    if (ready) render(isNew ? shot.id : null);
+  });
+  es.addEventListener("ready", () => {
+    ready = true;
+    const sorted = [...shots.values()].sort((a, b) => b.seq - a.seq);
+    latestId = sorted.length ? sorted[0].id : null;
+    setStatus("live", "live");
+    render(null);
+  });
+  es.onerror = () => {
+    // EventSource retries by itself unless the server refused the stream.
+    if (es.readyState === EventSource.CLOSED) setStatus("closed", "disconnected · token expired?");
+    else { ready = false; setStatus("connecting", "reconnecting"); }
+  };
+}
+
+// ---- rendering --------------------------------------------------------------
+function render(flashId) {
+  const all = [...shots.values()].sort((a, b) => b.seq - a.seq);
+  $("count").textContent = all.length;
+  renderHero(all, flashId);
+  renderRange(all);
+  renderFlight(all);
+  renderClubs(all);
+  renderLog(all, flashId);
+}
+
+function renderHero(all, flashId) {
+  const s = shots.get(latestId) || all[0];
+  if (!s) return;
+  const m = s.metrics, U = units;
+  $("hero-club").replaceChildren(el("span", { className: "badge", textContent: s.club, style: `background:${color(s.club)}` }));
+  $("hero-carry").textContent = m ? fmt(U.dist(m.carry_m), 1) : "…";
+  $("hero-unit").textContent = U.distU;
+  $("hero-sub").textContent = m ? `Shot #${s.seq} · total ${fmt(U.dist(m.total_m))} ${U.distU} · ${fmt(m.flight_time_s)} s in the air`
+                                : `Shot #${s.seq} · computing flight…`;
+  const rows = [
+    ["Total", m && U.dist(m.total_m), U.distU], ["Ball speed", U.speed(s.ball_speed_mps), U.speedU],
+    ["Club speed", s.club_speed_mps == null ? null : U.speed(s.club_speed_mps), U.speedU], ["Smash", m && m.smash_factor, "", 2],
+    ["Launch", s.launch_angle_deg, "°"], ["Spin", s.spin_rpm, "rpm", 0],
+    ["Apex", m && U.dist(m.apex_m), U.distU], ["Side", m && U.dist(m.lateral_m), U.distU + (m && m.lateral_m >= 0 ? " R" : " L")],
+  ];
+  $("stats").replaceChildren(...rows.map(([k, v, u, d = 1]) =>
+    el("div", { className: "stat" }, el("div", { className: "k", textContent: k }),
+      el("div", { className: "v" + (flashId ? " flash" : "") }, (k === "Side" && v != null ? fmt(Math.abs(v), d) : fmt(v, d)), el("small", { textContent: v == null ? "" : u })))));
+}
+
+function processed(all) { return all.filter(s => s.metrics); }
+
+function renderRange(all) {
+  const svg = $("range"), W = 400, H = 520, top = 24, bottom = 30, U = units;
+  const pts = processed(all);
+  const far = Math.max(100, ...pts.map(s => U.dist(s.metrics.total_m)));
+  const max = Math.ceil(far * 1.08 / U.step) * U.step;
+  const k = (H - top - bottom) / max, cx = W / 2, y0 = H - bottom;
+  const X = lat => cx + U.dist(lat) * k, Y = d => y0 - d * k;
+  const kids = [];
+  // fairway band and distance arcs
+  kids.push(svgEl("path", { d: `M${cx - 18},${y0} L${cx - 70},${top} L${cx + 70},${top} L${cx + 18},${y0} Z`, fill: "#13241a" }));
+  for (let d = U.step; d <= max; d += U.step) {
+    const r = d * k;
+    kids.push(svgEl("path", { d: `M${cx - r * 0.5},${y0 - r * 0.866} A${r},${r} 0 0 1 ${cx + r * 0.5},${y0 - r * 0.866}`, fill: "none", stroke: "#1e2d25" }));
+    const t = svgEl("text", { x: cx + 5, y: y0 - r + 12 }); t.textContent = d; kids.push(t); // on the target line: never clipped
+  }
+  kids.push(svgEl("line", { x1: cx, y1: y0, x2: cx, y2: top, stroke: "#2a3d32", "stroke-dasharray": "3 5" }));
+  const lab = svgEl("text", { x: 8, y: H - 10 }); lab.textContent = `${U.distU} · right of target is right`; kids.push(lab);
+  // one dispersion ellipse (mean ± 1 sd) per club with enough shots
+  for (const [club, list] of groupBy(pts)) {
+    if (list.length < 3) continue;
+    const xs = list.map(s => s.metrics.lateral_m), ys = list.map(s => U.dist(s.metrics.carry_m));
+    kids.push(svgEl("ellipse", { cx: X(mean(xs)), cy: Y(mean(ys)), rx: Math.max(4, U.dist(sd(xs)) * k), ry: Math.max(4, sd(ys) * k),
+      fill: color(club), "fill-opacity": .08, stroke: color(club), "stroke-opacity": .5, "stroke-dasharray": "4 3" }));
+  }
+  // landing points, oldest first so the newest is drawn on top
+  for (const s of [...pts].reverse()) {
+    const latest = s.id === latestId, x = X(s.metrics.lateral_m), y = Y(U.dist(s.metrics.carry_m));
+    if (latest) {
+      const ring = svgEl("circle", { cx: x, cy: y, r: 6, fill: "none", stroke: color(s.club), "stroke-width": 2 });
+      ring.append(svgEl("animate", { attributeName: "r", values: "6;18", dur: "1.4s", repeatCount: "indefinite" }),
+                  svgEl("animate", { attributeName: "stroke-opacity", values: "1;0", dur: "1.4s", repeatCount: "indefinite" }));
+      kids.push(ring);
+    }
+    const dot = svgEl("circle", { cx: x, cy: y, r: latest ? 6 : 4, fill: color(s.club), "fill-opacity": latest ? 1 : .75, stroke: "#0b130f" });
+    const tip = svgEl("title"); tip.textContent = `#${s.seq} ${s.club} · ${fmt(U.dist(s.metrics.carry_m))} ${U.distU}`; dot.append(tip);
+    kids.push(dot);
+  }
+  kids.push(svgEl("circle", { cx, cy: y0, r: 4, fill: "#e7efe9" })); // tee
+  svg.replaceChildren(...kids);
+}
+
+function renderFlight(all) {
+  const svg = $("flight"), W = 640, H = 200, left = 10, bottom = 22, U = units;
+  const pts = processed(all).slice(0, 25);
+  const maxD = Math.max(100, ...pts.map(s => U.dist(s.metrics.total_m)));
+  const maxH = Math.max(10, ...pts.map(s => U.dist(s.metrics.apex_m)));
+  const kx = (W - left - 20) / (maxD * 1.05), ky = (H - bottom - 14) / (maxH * 1.15), g = H - bottom;
+  const kids = [svgEl("line", { x1: 0, y1: g, x2: W, y2: g, stroke: "#2a3d32" })];
+  for (let d = U.step; d < maxD * 1.05; d += U.step) {
+    const t = svgEl("text", { x: left + d * kx - 8, y: H - 6 }); t.textContent = d; kids.push(t);
+    kids.push(svgEl("line", { x1: left + d * kx, y1: g, x2: left + d * kx, y2: g + 4, stroke: "#2a3d32" }));
+  }
+  for (const s of [...pts].reverse()) {
+    const m = s.metrics, c = U.dist(m.carry_m), t = U.dist(m.total_m), a = U.dist(m.apex_m), latest = s.id === latestId;
+    // A quadratic curve peaks at half its control height, hence 2 * apex.
+    // Real flights peak later than halfway and drop steeper; this is a sketch.
+    kids.push(svgEl("path", { d: `M${left},${g} Q${left + c * 0.55 * kx},${g - 2 * a * ky} ${left + c * kx},${g} L${left + t * kx},${g}`,
+      fill: "none", stroke: color(s.club), "stroke-width": latest ? 2.5 : 1.2, "stroke-opacity": latest ? 1 : .28 }));
+  }
+  svg.replaceChildren(...kids);
+}
+
+function renderClubs(all) {
+  const U = units, rows = [];
+  const groups = [...groupBy(processed(all))].map(([club, list]) => ({ club, list,
+    carry: mean(list.map(s => U.dist(s.metrics.carry_m))) })).sort((a, b) => b.carry - a.carry);
+  for (const { club, list, carry } of groups) {
+    rows.push(el("tr", {},
+      el("td", {}, el("span", { className: "badge", textContent: club, style: `background:${color(club)}` })),
+      el("td", { textContent: list.length }),
+      el("td", { textContent: fmt(carry) }),
+      el("td", { textContent: fmt(mean(list.map(s => U.dist(s.metrics.total_m)))) }),
+      el("td", { textContent: fmt(mean(list.map(s => U.speed(s.ball_speed_mps)))) }),
+      el("td", { textContent: list.length > 1 ? fmt(U.dist(sd(list.map(s => s.metrics.lateral_m)))) : "—" })));
+  }
+  $("clubs").replaceChildren(...rows);
+}
+
+function renderLog(all, flashId) {
+  const U = units;
+  $("log-empty").hidden = all.length > 0;
+  $("log").replaceChildren(...all.map(s => {
+    const m = s.metrics;
+    const tr = el("tr", { className: s.id === flashId ? "new" : "" },
+      el("td", { textContent: s.seq }),
+      el("td", {}, el("span", { className: "badge", textContent: s.club, style: `background:${color(s.club)}` })),
+      el("td", { textContent: fmt(U.speed(s.ball_speed_mps)) }),
+      el("td", { textContent: fmt(s.launch_angle_deg) + "°" }),
+      el("td", { textContent: fmt(s.spin_rpm, 0) }));
+    if (m) tr.append(
+      el("td", { textContent: fmt(U.dist(m.carry_m)) }),
+      el("td", { textContent: fmt(U.dist(m.total_m)) }),
+      el("td", { textContent: fmt(U.dist(m.apex_m)) }),
+      el("td", { textContent: fmt(Math.abs(U.dist(m.lateral_m))) + (m.lateral_m >= 0 ? " R" : " L") }));
+    else tr.append(el("td", { className: "pending", colSpan: 4, textContent: "computing…" }));
+    return tr;
+  }));
+}
+
+function groupBy(list) { const g = new Map(); for (const s of list) { if (!g.has(s.club)) g.set(s.club, []); g.get(s.club).push(s); } return g; }
+function mean(a) { return a.reduce((x, y) => x + y, 0) / a.length; }
+function sd(a) { const m = mean(a); return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / Math.max(1, a.length - 1)); }
+
+// ---- units toggle ---------------------------------------------------------
+function setUnits(name) {
+  units = UNITS[name]; localStorage.setItem("shotline.units", name);
+  $("u-imp").setAttribute("aria-pressed", name === "imperial"); $("u-met").setAttribute("aria-pressed", name === "metric");
+  render(null);
+}
+$("u-imp").onclick = () => setUnits("imperial");
+$("u-met").onclick = () => setUnits("metric");
+setUnits(units === UNITS.metric ? "metric" : "imperial");
+
+if (!token) setStatus("closed", "no token in link");
+else connect();
+</script>
+</body>
+</html>
