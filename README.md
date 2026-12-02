@@ -26,6 +26,10 @@ about 160 ms (p95 about 250 ms, 134 shots).*
   notes from the session's numbers. The output is held to a schema,
   validated again on our side, and stored with its prompt version, model
   and cost. Without an API key a rule-based fake coach is used.
+- **Ask the coach.** On the watch page the golfer can ask about all their
+  sessions ("did my driver get longer this week?"). A tool-calling agent
+  loop in the API reads their data through five read-only tools and
+  streams the answer, with step, cost and daily limits.
 
 ![The shot log on the watch page filling in live, ten shots per page](docs/img/shot-log.gif)
 
@@ -53,6 +57,10 @@ talk through Pub/Sub, which runs as the official emulator locally.
 | Browsers can't send auth headers on an event stream, and device keys can write | HMAC-signed watch tokens scoped to one session, valid for an hour | [`internal/auth/token.go`](internal/auth/token.go) |
 | Reconnects after retries or replays could miss late metrics | Every (re)connect resends the session, then streams; the client upserts by id | [`internal/live/sse.go`](internal/live/sse.go) |
 | Model output can be wrong, cut off or about clubs that were never hit | Strict structured output with a per-session schema, then our own validation for every coach; versioned prompt; model, tokens and cost stored per summary; the call runs outside any transaction | [`internal/coach`](internal/coach/coach.go), [`sessions.go`](internal/processor/sessions.go) |
+| A model with tools could be talked into reading someone else's data | The athlete id is not a tool argument: it comes from a verified token and is bound in code, so the model can only name sessions, and other athletes' sessions are "not found" | [`internal/chat/tools.go`](internal/chat/tools.go) |
+| An agent loop can run away on cost or never answer | At most six model calls per answer, the last one offered no tools so it must reply in text; a cost ceiling per answer, a context ceiling per conversation, daily limits per athlete, timeouts per call | [`internal/chat/agent.go`](internal/chat/agent.go) |
+| A chat must be resumable and auditable | Append-only history in Postgres (a trigger rejects updates and deletes); turns written at the seq they were answered from, so racing turns conflict instead of interleaving | [`internal/chat/store.go`](internal/chat/store.go) |
+| Watch and chat tokens carry the same claims | The purpose is signed into every token, so one kind never passes as the other even with a shared secret | [`internal/auth/token.go`](internal/auth/token.go) |
 | Deploys must not hang on open streams | Streams end on shutdown; the server drains in-flight requests on SIGTERM | [`cmd/ingest-api`](cmd/ingest-api/main.go) |
 
 The stack is deliberately plain: the standard library's `net/http`,
@@ -71,9 +79,11 @@ make run-processor   # terminal 2: relay + consumer on :8081
 make demo            # terminal 3: fake launch monitor; prints a watch link
 ```
 
-Coaching notes appear when the demo closes its session. They come from a
-rule-based fake coach unless the processor has `OPENAI_API_KEY` set; the
-model defaults to `gpt-6-luna` (see `.env.example`).
+Coaching notes appear when the demo closes its session, and the printed
+link includes a chat token, so the page also shows "Ask the coach". Both
+use offline fakes unless the processor and the API have `OPENAI_API_KEY`
+set; the model defaults to `gpt-6-luna` (see `.env.example`). `make eval`
+checks the chat against the real model (opt-in, costs a few cents).
 
 Open the printed link to watch the session. To change what gets hit:
 
@@ -93,7 +103,11 @@ make demo DEMO_ARGS="-shots 60 -interval 1s -clubs pw,9i,7i,5i,3w,dr"
 | `GET /v1/sessions/{id}/summary` | device key | Coaching summary once the session is closed |
 | `POST /v1/sessions/{id}/watch-token` | device key | Issue a watch link |
 | `GET /v1/sessions/{id}/live?token=` | watch token | Server-Sent Events stream |
-| `GET /watch/{id}?token=` | watch token | Live session page |
+| `GET /watch/{id}?token=` | watch token | Live session page (`#chat=` adds the chat) |
+| `POST /v1/chat/token` | device key | Issue a chat token for the device's athlete |
+| `POST /v1/chat/conversations` | chat token | Start a conversation |
+| `GET /v1/chat/conversations/{id}` | chat token | What was said so far |
+| `POST /v1/chat/conversations/{id}/messages` | chat token | Ask; the answer streams as Server-Sent Events |
 | `GET /healthz`, `GET /readyz` | none | Liveness and readiness |
 
 Errors use RFC 9457 `application/problem+json`. Device keys are created
@@ -127,6 +141,9 @@ internal/
   physics/       ball-flight model
   stats/         read queries and pagination
   live/          LISTEN/NOTIFY hub, SSE, watch page
+  coach/         session coaching summaries
+  chat/          coach chat: agent loop, tools, history, HTTP
+  auth/          device keys and signed tokens
   events/        message contracts between services
   platform/      config, HTTP plumbing, Postgres, Pub/Sub, logging
 db/              migrations and sqlc queries
@@ -135,10 +152,9 @@ db/              migrations and sqlc queries
 ## Status
 
 Done: ingest, event pipeline with dead-lettering, flight model, read API,
-live streaming and the watch page, AI coaching summaries.
+live streaming and the watch page, AI coaching summaries, coach chat.
 
-Next: a coach chat (an agent with read-only tools over the athlete's own
-data), OpenTelemetry tracing across both services, CI with linting and
+Next: OpenTelemetry tracing across both services, CI with linting and
 load tests, then Terraform and a deployment to Cloud Run with Cloud SQL. The phases are in
 [docs/plan.md](docs/plan.md), and every significant decision has an
 [ADR](docs/adr/README.md).

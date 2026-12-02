@@ -1,6 +1,6 @@
 # 15. Coach chat: an agent loop hosted in the service
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-02
 
 ## Context
@@ -17,6 +17,19 @@ Athletes should be able to ask questions about their own data ("why does my 7 ir
 - **Streamed** over the existing SSE plumbing: text as it is written, tool steps as they run.
 - **Its own token:** a short-lived, HMAC-signed chat token scoped to one athlete, issued with the device key, like watch tokens (ADR 0008) but athlete-wide.
 - **Tested without a model:** a scripted fake model drives the loop through tool calls, limits and errors; a small eval set over fixed fixture data checks tool choice and quoted numbers against the real model, opt-in only.
+
+## Implementation notes
+
+- Limits as built: six model calls per answer (the sixth offered no
+  tools), $0.05 per answer, 60k input tokens per conversation, 90 s per
+  model call, 10 s per tool call; per athlete per UTC day 50 questions and
+  $1, configurable.
+- Tokens: the purpose is signed into every token, so watch and chat
+  tokens can share one secret. The chat token reaches the page in the URL
+  fragment and is then sent only as an `Authorization` header (fetch, not
+  EventSource).
+- A turn is stored even when the answer fails, so paid calls count towards
+  the daily limit; a turn written from stale history fails with a conflict.
 
 ## Consequences
 
