@@ -6,12 +6,18 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/berkegenckaya/shotline/internal/chat"
 	"github.com/berkegenckaya/shotline/internal/stats"
@@ -319,4 +325,50 @@ func TestAgentRefusesFullConversation(t *testing.T) {
 	if n := len(model.Requests()); n != 0 {
 		t.Errorf("%d model calls for a full conversation, want 0", n)
 	}
+}
+
+func TestAgentTracesStepsAndTools(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec)))
+	t.Cleanup(func() { otel.SetTracerProvider(noop.NewTracerProvider()) })
+
+	model := chat.NewScripted(
+		chat.CallTools(0.001, call("a", "list_sessions", `{"since":null,"until":null,"limit":null}`)),
+		chat.Say("You hit 40 shots.", 0.002),
+	)
+	var ev events
+	if _, err := newAgent(model, &stubData{}, nil).Answer(context.Background(), uuid.New(), nil, "sessions?", ev.emit); err != nil {
+		t.Fatal(err)
+	}
+
+	byName := map[string][]sdktrace.ReadOnlySpan{}
+	for _, s := range rec.Ended() {
+		byName[s.Name()] = append(byName[s.Name()], s)
+	}
+	answer, steps, tools := byName["chat answer"], byName["chat model step"], byName["execute_tool list_sessions"]
+	if len(answer) != 1 || len(steps) != 2 || len(tools) != 1 {
+		t.Fatalf("spans: %d answer, %d steps, %d tools; want 1, 2, 1", len(answer), len(steps), len(tools))
+	}
+	// Steps and tools hang under the answer, so a trace shows where the
+	// time of one answer went.
+	for _, s := range append(steps, tools...) {
+		if s.Parent().SpanID() != answer[0].SpanContext().SpanID() {
+			t.Errorf("%s is not a child of the answer span", s.Name())
+		}
+	}
+	if got := attr(steps[1], "gen_ai.usage.cost_usd").AsFloat64(); math.Abs(got-0.002) > 1e-9 {
+		t.Errorf("second step cost = %v, want 0.002", got)
+	}
+	if got := attr(answer[0], "gen_ai.usage.cost_usd").AsFloat64(); math.Abs(got-0.003) > 1e-9 {
+		t.Errorf("answer cost = %v, want 0.003", got)
+	}
+}
+
+func attr(s sdktrace.ReadOnlySpan, key string) attribute.Value {
+	for _, kv := range s.Attributes() {
+		if string(kv.Key) == key {
+			return kv.Value
+		}
+	}
+	return attribute.Value{}
 }
