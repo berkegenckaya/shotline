@@ -4,6 +4,9 @@ DATABASE_URL ?= postgres://shotline:shotline@localhost:5432/shotline?sslmode=dis
 export DATABASE_URL
 export PUBSUB_EMULATOR_HOST ?= localhost:8085
 export GCP_PROJECT_ID ?= shotline-local
+# Local only: a fixed secret keeps watch links working across API restarts.
+# Deployments set their own from a secret manager.
+export LIVE_TOKEN_SECRET ?= local-dev-only-not-a-secret
 
 # Workaround for macOS machines whose Command Line Tools linker is older than
 # the installed SDK ("tapi error: unknown architecture arm64e.x1" when linking
@@ -15,7 +18,7 @@ export SDKROOT ?= $(XCODE_SDK)
 endif
 endif
 
-.PHONY: up down migrate generate run-api run-processor device replay-dlq test test-short lint fmt
+.PHONY: up down migrate generate run-api run-processor device demo replay-dlq test test-short lint fmt
 
 up: ## start postgres + pubsub emulator and apply migrations
 	docker compose up -d --wait postgres
@@ -42,6 +45,10 @@ replay-dlq: ## republish dead-lettered messages after fixing their cause
 
 device: ## create a demo athlete + device and print its API key
 	go run ./cmd/shotctl create-device -athlete "Demo Golfer" -device "Bay 1"
+
+demo: ## fake launch monitor: new device, a live session, prints a link to watch it (needs run-api + run-processor)
+	@key=$$(go run ./cmd/shotctl create-device -athlete "Demo Golfer" -device "Bay 1" | awk '/^api_key:/ {print $$2}'); \
+	go run ./cmd/simulator -key "$$key" $(DEMO_ARGS)
 
 test: ## all tests, including Docker-backed integration tests
 	go test -race -count=1 ./...
