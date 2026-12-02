@@ -22,6 +22,10 @@ type Config struct {
 
 	GCPProjectID string
 
+	// LiveTokenSecret signs watch tokens. Every instance of a service must
+	// share it, or a token issued by one is rejected by another.
+	LiveTokenSecret string
+
 	ShutdownTimeout time.Duration
 }
 
@@ -33,6 +37,8 @@ func Load(serviceName string) (Config, error) {
 		HTTPAddr:     ":" + getenv("PORT", "8080"), // Cloud Run injects PORT.
 		DatabaseURL:  os.Getenv("DATABASE_URL"),
 		GCPProjectID: getenv("GCP_PROJECT_ID", "shotline-local"),
+
+		LiveTokenSecret: os.Getenv("LIVE_TOKEN_SECRET"),
 	}
 
 	var errs []error
