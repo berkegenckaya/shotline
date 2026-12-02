@@ -69,6 +69,11 @@ type SessionSummary struct {
 	CoachModel    *string   `json:"coach_model"`
 	PromptVersion *string   `json:"prompt_version"`
 	UpdatedAt     time.Time `json:"updated_at"`
+	Status        string    `json:"status"`
+	InputTokens   *int32    `json:"input_tokens"`
+	OutputTokens  *int32    `json:"output_tokens"`
+	CostUsd       *float64  `json:"cost_usd"`
+	LatencyMs     *int32    `json:"latency_ms"`
 }
 
 type Shot struct {
