@@ -7,6 +7,8 @@ export GCP_PROJECT_ID ?= shotline-local
 # Local only: a fixed secret keeps watch links working across API restarts.
 # Deployments set their own from a secret manager.
 export LIVE_TOKEN_SECRET ?= local-dev-only-not-a-secret
+# Traces go to the Jaeger container from `make up` (http:// means no TLS).
+export OTEL_EXPORTER_OTLP_ENDPOINT ?= http://localhost:4317
 
 # Workaround for macOS machines whose Command Line Tools linker is older than
 # the installed SDK ("tapi error: unknown architecture arm64e.x1" when linking
@@ -18,11 +20,11 @@ export SDKROOT ?= $(XCODE_SDK)
 endif
 endif
 
-.PHONY: up down migrate generate run-api run-processor device demo replay-dlq test test-short eval lint fmt
+.PHONY: up down migrate generate run-api run-processor device demo load replay-dlq test test-short eval lint fmt
 
-up: ## start postgres + pubsub emulator and apply migrations
+up: ## start postgres, pubsub emulator and jaeger, and apply migrations
 	docker compose up -d --wait postgres
-	docker compose up -d pubsub
+	docker compose up -d pubsub jaeger
 	$(MAKE) migrate
 
 down:
@@ -49,6 +51,10 @@ device: ## create a demo athlete + device and print its API key
 demo: ## fake launch monitor: new device, a live session, prints a link to watch it (needs run-api + run-processor)
 	@key=$$(go run ./cmd/shotctl create-device -athlete "Demo Golfer" -device "Bay 1" | awk '/^api_key:/ {print $$2}'); \
 	go run ./cmd/simulator -key "$$key" $(DEMO_ARGS)
+
+load: ## k6 load test of the ingest path: 50 bays at once (needs run-api + run-processor and k6)
+	@key=$$(go run ./cmd/shotctl create-device -athlete "Load Test" -device "Bay L" | awk '/^api_key:/ {print $$2}'); \
+	SHOTLINE_API_KEY="$$key" k6 run $(K6_ARGS) loadtest/shots.js
 
 test: ## all tests, including Docker-backed integration tests
 	go test -race -count=1 ./...

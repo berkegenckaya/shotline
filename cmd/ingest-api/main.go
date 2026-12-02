@@ -49,7 +49,21 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
-	log := telemetry.NewLogger(os.Stdout, cfg.ServiceName, cfg.LogLevel)
+	log := telemetry.NewLogger(os.Stdout, cfg.ServiceName, cfg.GCPProjectID, cfg.LogLevel)
+
+	shutdownTracing, err := telemetry.SetupTracing(ctx, cfg.ServiceName)
+	if err != nil {
+		return fmt.Errorf("tracing: %w", err)
+	}
+	defer func() {
+		// ctx is already cancelled here; give the exporter its own deadline
+		// to flush the last spans.
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdownTracing(sctx); err != nil {
+			log.Warn("flushing traces failed", "err", err)
+		}
+	}()
 
 	db, err := postgres.Connect(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -93,7 +107,8 @@ func run() error {
 	chat.NewHandler(agent, chat.NewStore(db), chatTokens, daily, log).Register(mux, ingestSvc)
 	mux.HandleFunc("/", httpx.NotFound)
 
-	handler := httpx.Chain(mux,
+	handler := httpx.Chain(httpx.NameSpanByRoute(mux),
+		httpx.Trace(cfg.ServiceName),
 		httpx.WithRequestID,
 		httpx.AccessLog(log),
 		httpx.Recover(log),

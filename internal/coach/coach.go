@@ -157,6 +157,11 @@ func (s Summary) Validate(in Input) error {
 		seen[d.Club] = true
 		text(field+".issue", d.Issue, maxText)
 		text(field+".drill", d.Drill, maxText)
+		// Seen from the real model: the drill restating the issue word for
+		// word, which reads twice on the card.
+		if issue := strings.TrimSpace(d.Issue); issue != "" && strings.Contains(d.Drill, issue) {
+			bad("%s.drill repeats the issue", field)
+		}
 	}
 
 	if len(problems) > 0 {

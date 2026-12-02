@@ -234,3 +234,52 @@ func TestToolSpecsAreStrict(t *testing.T) {
 		}
 	}
 }
+
+func TestSummarize(t *testing.T) {
+	for _, tc := range []struct{ tool, result, want string }{
+		{"list_sessions", `{"sessions":[{},{},{}]}`, "3 sessions"},
+		{"list_sessions", `{"sessions":[]}`, "no sessions"},
+		{"get_club_stats", `{"clubs":[{"shots":10},{"shots":1}]}`, "2 clubs, 11 shots"},
+		{"get_club_stats", `{"clubs":[]}`, "no shots yet"},
+		{"compare_sessions", `{"session_a":{"clubs":[{}]},"session_b":{"clubs":[]}}`, "1 club side by side"},
+		{"get_shots", `{"shots":[{}],"truncated":false}`, "1 shot"},
+		{"get_shots", `{"shots":[{},{}],"truncated":true}`, "first 2 shots"},
+		{"get_session_summary", `{"status":"ready","summary":{}}`, "notes found"},
+		{"get_shots", `{"error":"session x not found"}`, ""},
+		{"get_shots", `not json`, ""},
+	} {
+		if got := chat.Summarize(tc.tool, tc.result); got != tc.want {
+			t.Errorf("Summarize(%s, %s) = %q, want %q", tc.tool, tc.result, got, tc.want)
+		}
+	}
+}
+
+func TestViewOf(t *testing.T) {
+	a, b := uuid.New(), uuid.New()
+	compare := fmt.Sprintf(`{"session_a":{"session_id":%q,"clubs":[{"club":"dr","carry_avg_yd":230},{"club":"7i","carry_avg_yd":150}]},
+		"session_b":{"session_id":%q,"clubs":[{"club":"dr","carry_avg_yd":240},{"club":"pw","carry_avg_yd":110}]}}`, a, b)
+	v := chat.ViewOf("compare_sessions", compare)
+	if v == nil || v.Kind != "compare" || len(v.Compare) != 3 || v.A.ID != a || v.B.ID != b {
+		t.Fatalf("compare view = %+v", v)
+	}
+	// Clubs keep the first session's order; a club hit in only one session
+	// has an empty other side.
+	if dr, iron, pw := v.Compare[0], v.Compare[1], v.Compare[2]; dr.Club != "dr" || dr.A == nil || dr.B == nil ||
+		iron.Club != "7i" || iron.B != nil || pw.Club != "pw" || pw.A != nil {
+		t.Errorf("compare rows = %+v", v.Compare)
+	}
+
+	if v := chat.ViewOf("get_shots", `{"shots":[{"seq":1,"carry_yd":null},{"seq":2,"carry_yd":150,"offline_yd":-3}]}`); v == nil || len(v.Shots) != 1 || v.Shots[0].Seq != 2 {
+		t.Errorf("shots view = %+v, want only the processed shot", v)
+	}
+	for tool, result := range map[string]string{
+		"get_club_stats":      `{"clubs":[]}`,
+		"get_shots":           `{"error":"session x not found"}`,
+		"get_session_summary": `{"status":"ready"}`,
+		"list_sessions":       `{"sessions":[]}`,
+	} {
+		if v := chat.ViewOf(tool, result); v != nil {
+			t.Errorf("ViewOf(%s, %s) = %+v, want nil", tool, result, v)
+		}
+	}
+}

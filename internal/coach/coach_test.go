@@ -55,6 +55,9 @@ func TestValidate(t *testing.T) {
 			s.Focus = append(s.Focus, s.Focus[0])
 		}, `repeats club "7i"`},
 		{"empty drill", func(s *coach.Summary) { s.Focus[0].Drill = "" }, "focus[0].drill is empty"},
+		{"drill repeats the issue", func(s *coach.Summary) {
+			s.Focus[0].Drill = s.Focus[0].Issue + " " + s.Focus[0].Drill
+		}, "focus[0].drill repeats the issue"},
 		{"length counts characters, not bytes", func(s *coach.Summary) {
 			s.Headline = strings.Repeat("ğ", 160) // 320 bytes, 160 characters
 		}, ""},

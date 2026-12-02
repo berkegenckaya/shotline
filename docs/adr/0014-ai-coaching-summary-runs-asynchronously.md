@@ -22,7 +22,7 @@ Closing a session should produce a short coaching summary from a language model.
 - Summaries can be compared across prompt versions and models.
 - The provider was switched from Claude to OpenAI by replacing one file and its tests; nothing else changed.
 - Known limitations:
-  - `Consume` nacks every error, so a permanent one (a refusal) is still retried until the dead-letter limit of five; each retry is a model call. Fast-tracking permanent errors to the dead-letter topic is planned.
+  - ~~`Consume` nacks every error, so a permanent one (a refusal) is still retried until the dead-letter limit of five; each retry is a model call.~~ Since phase 7, `Consume` sends an error wrapping `pubsub.ErrPermanent` to the dead-letter topic at once, so a refusal costs one call.
   - If a shot is dead-lettered, its session's summary waits too, and is dead-lettered after five attempts; replaying both recovers it.
   - Two deliveries racing each other can both call the model; only the first commit is stored. The rare double cost is accepted to avoid holding locks during a call.
   - Numbers quoted in the model's text cannot be checked mechanically; the prompt forbids inventing them.

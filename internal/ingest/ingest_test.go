@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 
 	"github.com/berkegenckaya/shotline/internal/auth"
 	"github.com/berkegenckaya/shotline/internal/ingest"
@@ -38,7 +40,9 @@ func newEnv(t *testing.T) *env {
 	mux := http.NewServeMux()
 	ingest.NewHandler(ingest.NewService(pool), slog.New(slog.NewTextHandler(io.Discard, nil))).Register(mux)
 	mux.HandleFunc("/", httpx.NotFound)
-	srv := httptest.NewServer(mux)
+	// Traced as in ingest-api, so a test can follow a traceparent header
+	// into the outbox.
+	srv := httptest.NewServer(httpx.Trace("ingest-test")(mux))
 	t.Cleanup(srv.Close)
 
 	e := &env{t: t, pool: pool, srv: srv}
@@ -266,4 +270,48 @@ func TestIngest(t *testing.T) {
 			t.Fatalf("got %d %v", r.status, r.body)
 		}
 	})
+}
+
+func TestOutboxCarriesTheRequestTrace(t *testing.T) {
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	t.Cleanup(func() { otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator()) })
+	e := newEnv(t)
+	sid := e.startSession()
+
+	// The caller is inside trace 4bf9…4736; the shot's event must stay in it.
+	const traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
+		e.srv.URL+"/v1/sessions/"+sid+"/shots", strings.NewReader(shotJSON(1, 110)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+e.key)
+	req.Header.Set("Idempotency-Key", "traced-1")
+	req.Header.Set("traceparent", "00-"+traceID+"-00f067aa0ba902b7-01")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+
+	var raw []byte
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT attributes FROM outbox WHERE topic = 'shots.recorded' AND ordering_key = $1`, sid).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var attrs map[string]string
+	if err := json.Unmarshal(raw, &attrs); err != nil {
+		t.Fatal(err)
+	}
+	// traceparent = version-traceid-spanid-flags
+	parts := strings.Split(attrs["traceparent"], "-")
+	if len(parts) != 4 || parts[1] != traceID {
+		t.Fatalf("outbox traceparent = %q, want trace %s", attrs["traceparent"], traceID)
+	}
+	if attrs["event_id"] == "" {
+		t.Error("the trace must not replace the existing attributes")
+	}
 }

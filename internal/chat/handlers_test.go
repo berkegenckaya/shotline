@@ -179,8 +179,9 @@ func TestHandlerAnswersAndKeepsHistory(t *testing.T) {
 	if len(msgs) != 3 {
 		t.Fatalf("history = %v, want question, tool-using reply, answer", msgs)
 	}
-	if tools := msgs[1].(map[string]any)["tools"].([]any); tools[0] != "list_sessions" {
-		t.Errorf("reply tools = %v", tools)
+	tool := msgs[1].(map[string]any)["tools"].([]any)[0].(map[string]any)
+	if tool["name"] != "list_sessions" || tool["summary"] != "no sessions" {
+		t.Errorf("reply tool = %v, want list_sessions finding no sessions", tool)
 	}
 }
 

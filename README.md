@@ -2,7 +2,9 @@
 
 A backend for golf launch monitors, written in Go. Devices send each shot
 as it is hit; shotline stores it, computes the ball's flight with a physics
-model, and streams the result to anyone watching the session live.
+model, and streams the result to anyone watching the session live. An AI
+coach writes notes when a session ends and answers the golfer's questions
+through a tool-calling agent that reads only their own data.
 
 ![A live session: balls landing on the range as they are hit, the last shot and carry per club](docs/img/live-session.gif)
 
@@ -10,6 +12,64 @@ model, and streams the result to anyone watching the session live.
 shot travels device → API → outbox → Pub/Sub → flight model → Postgres
 NOTIFY → this page. Locally, a stored shot is processed in a median of
 about 160 ms (p95 about 250 ms, 134 shots).*
+
+## The AI coach
+
+![Asking the coach to compare two sessions: it thinks, calls two tools shown as cards, answers in plain text, and a table drawn from the tool results shows the change per club](docs/img/coach-chat.gif)
+
+*A real answer from the model. A suggested question; the coach lists the
+golfer's sessions and compares the last two through its tools, shown as
+cards while they run; the table under the answer comes from the tool
+results, not from the model's text. "New chat" starts over.*
+
+Two AI features, built as backend engineering rather than a prompt behind
+an endpoint.
+
+**A tool-calling agent, written from scratch in Go.** The "Ask the coach"
+panel runs an agent loop in the API ([`internal/chat/agent.go`](internal/chat/agent.go)):
+call the model, run the tools it asks for (concurrently, each with a
+timeout), feed the results back, repeat until it answers in text. No agent
+framework; the loop is about 150 lines and every limit in it is tested.
+
+- **Five read-only tools** over the golfer's data: `list_sessions`,
+  `get_session_summary`, `get_club_stats`, `compare_sessions`, `get_shots`.
+- **The model cannot reach another athlete's data.** The athlete id is
+  not a tool argument. It comes from a signed chat token and is bound in
+  code, so the model can only name sessions, and other athletes' sessions
+  answer "not found".
+- **Bounded on every axis:** at most six model calls per answer, the last
+  one offered no tools so it has to reply in text; a cost ceiling per
+  answer, a context ceiling per conversation, daily question and cost
+  limits per athlete, timeouts per model call and per tool.
+- **Streamed as it works.** Over Server-Sent Events the page shows the
+  coach thinking, a card for each tool call, then the answer. The tables
+  and charts under an answer are drawn from the tool results, never from
+  the model's text, so the numbers on screen are the database's.
+- **Resumable and auditable.** History is append-only in Postgres (a
+  trigger rejects updates and deletes), with model, tokens and cost on
+  every call.
+- **Tested without a model, evaluated with one.** A scripted fake model
+  drives the loop in unit tests (limits, tool errors, timeouts,
+  transcript validity). `make eval` runs a small question set against the
+  real model and checks that it picked a fitting tool, quoted the real
+  numbers, answered in short plain text and never mentioned another
+  athlete's data.
+
+**Coaching notes when a session closes.** The close event reaches a
+consumer, which asks the model for notes held to a per-session JSON
+schema, then validates them again on our side (no clubs that were never
+hit, no drill that repeats the issue). Prompts are versioned files; every
+summary is stored with its prompt version, model and cost. A refusal is a
+permanent failure and goes to the dead-letter topic at once instead of
+being paid for five times.
+
+**Observable like the rest of the system.** Each answer is a trace: one
+span per model call carrying tokens and cost (OpenTelemetry GenAI
+attributes) and one per tool call, so a slow or expensive answer shows
+where the time and money went.
+
+Without `OPENAI_API_KEY` both features use offline fakes, so everything
+runs and tests without an account.
 
 ## What it does
 
@@ -22,14 +82,11 @@ about 160 ms (p95 about 250 ms, 134 shots).*
   show averages, percentiles and dispersion.
 - **Watch live.** A short-lived, read-only link streams a session over
   Server-Sent Events to a page that shows each ball landing.
-- **Coach.** When a session closes, a language model writes short coaching
-  notes from the session's numbers. The output is held to a schema,
-  validated again on our side, and stored with its prompt version, model
-  and cost. Without an API key a rule-based fake coach is used.
-- **Ask the coach.** On the watch page the golfer can ask about all their
-  sessions ("did my driver get longer this week?"). A tool-calling agent
-  loop in the API reads their data through five read-only tools and
-  streams the answer, with step, cost and daily limits.
+- **Coach.** Notes when a session closes, and a chat agent that answers
+  questions about all of a golfer's sessions ([above](#the-ai-coach)).
+- **Trace.** OpenTelemetry follows a shot across both services and the
+  queue: from the HTTP request, through the outbox and Pub/Sub, to the
+  stored metrics. Log lines carry the trace id.
 
 ![The shot log on the watch page filling in live, ten shots per page](docs/img/shot-log.gif)
 
@@ -51,7 +108,7 @@ talk through Pub/Sub, which runs as the official emulator locally.
 | Writing to the database *and* publishing an event can't be atomic | Transactional outbox: the event row commits with the shot; a relay publishes it afterwards, at least once, using `FOR UPDATE SKIP LOCKED` so relays can scale out | [`internal/outbox`](internal/outbox/relay.go) |
 | At-least-once delivery means duplicates | Consumers record each event id in the same transaction as their work, and the API stores responses per `Idempotency-Key` | [`internal/processor`](internal/processor/shots.go), [`internal/ingest`](internal/ingest/service.go) |
 | Shots of one session must be handled in order | Pub/Sub ordering keys per session; a failed event holds back later ones for the same session only | [`internal/platform/pubsub`](internal/platform/pubsub/pubsub.go) |
-| Poison messages | Retries with backoff, a dead-letter topic after five attempts, and `shotctl replay-dlq` once the cause is fixed | [`replay.go`](internal/platform/pubsub/replay.go) |
+| Poison messages | Retries with backoff and a dead-letter topic after five attempts; failures no retry can fix (bad payload, a model refusal) go there at once. `shotctl replay-dlq` once the cause is fixed | [`replay.go`](internal/platform/pubsub/replay.go) |
 | Deep pages and rows shifting during a live session | Keyset pagination on `(session_id, seq)` with opaque cursors | [`internal/stats`](internal/stats/service.go) |
 | One slow browser must not stall the others | One `LISTEN` connection fans out to per-session subscribers; a subscriber that falls behind is dropped and catches up on reconnect | [`internal/live/hub.go`](internal/live/hub.go) |
 | Browsers can't send auth headers on an event stream, and device keys can write | HMAC-signed watch tokens scoped to one session, valid for an hour | [`internal/auth/token.go`](internal/auth/token.go) |
@@ -61,6 +118,7 @@ talk through Pub/Sub, which runs as the official emulator locally.
 | An agent loop can run away on cost or never answer | At most six model calls per answer, the last one offered no tools so it must reply in text; a cost ceiling per answer, a context ceiling per conversation, daily limits per athlete, timeouts per call | [`internal/chat/agent.go`](internal/chat/agent.go) |
 | A chat must be resumable and auditable | Append-only history in Postgres (a trigger rejects updates and deletes); turns written at the seq they were answered from, so racing turns conflict instead of interleaving | [`internal/chat/store.go`](internal/chat/store.go) |
 | Watch and chat tokens carry the same claims | The purpose is signed into every token, so one kind never passes as the other even with a shared secret | [`internal/auth/token.go`](internal/auth/token.go) |
+| A trace stops at the outbox: the request is long finished when the relay publishes | The W3C `traceparent` is stored in the outbox row's attributes and continued by the consumer; each relay batch links to the requests it serves instead of pretending to be their child | [`internal/ingest`](internal/ingest/service.go), [`consume.go`](internal/platform/pubsub/consume.go), [ADR 0016](docs/adr/0016-opentelemetry-traces-carried-through-the-outbox.md) |
 | Deploys must not hang on open streams | Streams end on shutdown; the server drains in-flight requests on SIGTERM | [`cmd/ingest-api`](cmd/ingest-api/main.go) |
 
 The stack is deliberately plain: the standard library's `net/http`,
@@ -73,7 +131,7 @@ build.
 You need Go 1.27+ and Docker.
 
 ```sh
-make up              # PostgreSQL + Pub/Sub emulator, then migrations
+make up              # PostgreSQL, Pub/Sub emulator and Jaeger, then migrations
 make run-api         # terminal 1: ingest-api on :8080
 make run-processor   # terminal 2: relay + consumer on :8081
 make demo            # terminal 3: fake launch monitor; prints a watch link
@@ -85,7 +143,8 @@ use offline fakes unless the processor and the API have `OPENAI_API_KEY`
 set; the model defaults to `gpt-6-luna` (see `.env.example`). `make eval`
 checks the chat against the real model (opt-in, costs a few cents).
 
-Open the printed link to watch the session. To change what gets hit:
+Open the printed link to watch the session. Traces of every request and
+message are at http://localhost:16686 (Jaeger). To change what gets hit:
 
 ```sh
 make demo DEMO_ARGS="-shots 60 -interval 1s -clubs pw,9i,7i,5i,3w,dr"
@@ -124,7 +183,13 @@ make test-short   # unit tests only, no Docker
 Integration tests run against a real PostgreSQL in a container and against
 the Pub/Sub emulator. They cover failure paths as well as happy paths: a
 killed database connection, a slow subscriber, retried requests, poison
-messages.
+messages. CI runs them, the linters and a module tidiness check on every
+pull request.
+
+`make load` runs a k6 load test: 50 launch monitors at once. Shot writes
+stay at 7.6 ms p95, and the first run found the real limit further back:
+the outbox relay tops out near 100 messages a second. The numbers and the
+planned fix are in [docs/load-test.md](docs/load-test.md).
 
 ## Layout
 
@@ -145,17 +210,20 @@ internal/
   chat/          coach chat: agent loop, tools, history, HTTP
   auth/          device keys and signed tokens
   events/        message contracts between services
-  platform/      config, HTTP plumbing, Postgres, Pub/Sub, logging
+  platform/      config, HTTP plumbing, Postgres, Pub/Sub, logging, tracing
 db/              migrations and sqlc queries
+loadtest/        k6 load test
 ```
 
 ## Status
 
 Done: ingest, event pipeline with dead-lettering, flight model, read API,
-live streaming and the watch page, AI coaching summaries, coach chat.
+live streaming and the watch page, AI coaching summaries, coach chat,
+OpenTelemetry tracing, CI and a load test.
 
-Next: OpenTelemetry tracing across both services, CI with linting and
-load tests, then Terraform and a deployment to Cloud Run with Cloud SQL. The phases are in
+Next: lift the relay's throughput limit the load test found, then
+Terraform and a deployment to Cloud Run with Cloud SQL, with metrics in
+Cloud Monitoring. The phases are in
 [docs/plan.md](docs/plan.md), and every significant decision has an
 [ADR](docs/adr/README.md).
 

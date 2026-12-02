@@ -11,13 +11,24 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
+
+// tracer is looked up on each use rather than kept in a variable: a
+// tracer taken from the global provider stays tied to the first provider
+// ever installed, so tests that install their own would miss spans.
+func tracer() trace.Tracer {
+	return otel.Tracer("github.com/berkegenckaya/shotline/internal/chat")
+}
 
 // PromptVersion names the system prompt. Like the coaching summary's, a
 // change is a new file and a new version.
-const PromptVersion = "chat-v1"
+const PromptVersion = "chat-v3"
 
-//go:embed prompts/v1.md
+//go:embed prompts/v3.md
 var systemPrompt string
 
 // Model is one call to a language model: it reads the conversation and
@@ -80,11 +91,18 @@ const (
 
 // Event is progress on an answer, for showing it live.
 type Event struct {
-	Kind  EventKind       `json:"kind"`
-	Text  string          `json:"text,omitempty"`
-	Tool  string          `json:"tool,omitempty"`
-	Args  json.RawMessage `json:"args,omitempty"`
-	Error string          `json:"error,omitempty"`
+	Kind EventKind `json:"kind"`
+	Text string    `json:"text,omitempty"`
+	// ID ties a tool_end to its tool_start; the same tool can run twice
+	// at once with different arguments.
+	ID   string          `json:"id,omitempty"`
+	Tool string          `json:"tool,omitempty"`
+	Args json.RawMessage `json:"args,omitempty"`
+	// Summary is what a finished tool found, in a few words ("3 sessions").
+	Summary string `json:"summary,omitempty"`
+	// View is what it found, for drawing (tool_end only).
+	View  *View  `json:"view,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 // Agent answers an athlete's questions with a Model and Tools.
@@ -113,7 +131,12 @@ const fallback = "I could not finish looking into that. Try asking about one clu
 // transcript to send again, even with an error: every tool call has its
 // result, and a failed model call adds nothing. The caller stores them
 // either way, so the cost of completed calls is never lost.
-func (a *Agent) Answer(ctx context.Context, athleteID uuid.UUID, history []Message, question string, emit func(Event)) ([]Message, error) {
+func (a *Agent) Answer(ctx context.Context, athleteID uuid.UUID, history []Message, question string, emit func(Event)) (_ []Message, err error) {
+	// One span per answer; the model steps and tool calls are its children.
+	ctx, span := tracer().Start(ctx, "chat answer",
+		trace.WithAttributes(attribute.String("chat.prompt_version", PromptVersion)))
+	defer func() { endSpan(span, err) }()
+
 	if n := lastInputTokens(history); a.limits.MaxContextTokens > 0 && n > a.limits.MaxContextTokens {
 		return nil, ErrConversationFull
 	}
@@ -130,9 +153,7 @@ func (a *Agent) Answer(ctx context.Context, athleteID uuid.UUID, history []Messa
 			req.Tools = a.tools.Specs()
 		}
 
-		stepCtx, cancel := context.WithTimeout(ctx, a.limits.StepTimeout)
-		reply, err := a.model.Step(stepCtx, req, func(s string) { emit(Event{Kind: EventText, Text: s}) })
-		cancel()
+		reply, err := a.step(ctx, step, req, emit)
 		if err != nil {
 			return turn, fmt.Errorf("model step %d: %w", step, err)
 		}
@@ -150,6 +171,7 @@ func (a *Agent) Answer(ctx context.Context, athleteID uuid.UUID, history []Messa
 		if reply.Call != nil {
 			spent += reply.Call.CostUSD
 		}
+		span.SetAttributes(attribute.Int("chat.steps", step), attribute.Float64("gen_ai.usage.cost_usd", spent))
 		turn = append(turn, reply)
 
 		if len(reply.ToolCalls) == 0 {
@@ -157,6 +179,42 @@ func (a *Agent) Answer(ctx context.Context, athleteID uuid.UUID, history []Messa
 		}
 		turn = append(turn, a.runTools(ctx, athleteID, reply.ToolCalls, emit)...)
 	}
+}
+
+// step makes one model call in its own span, carrying the tokens and
+// cost it used: in a trace of a slow answer, the model is usually why.
+func (a *Agent) step(ctx context.Context, n int, req Request, emit func(Event)) (_ Message, err error) {
+	ctx, span := tracer().Start(ctx, "chat model step",
+		trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(
+			attribute.String("gen_ai.operation.name", "chat"),
+			attribute.Int("chat.step", n),
+			attribute.Int("chat.tools_offered", len(req.Tools)),
+		))
+	defer func() { endSpan(span, err) }()
+
+	ctx, cancel := context.WithTimeout(ctx, a.limits.StepTimeout)
+	defer cancel()
+	reply, err := a.model.Step(ctx, req, func(s string) { emit(Event{Kind: EventText, Text: s}) })
+	if c := reply.Call; c != nil {
+		span.SetAttributes(
+			attribute.String("gen_ai.response.model", c.Model),
+			attribute.Int64("gen_ai.usage.input_tokens", c.InputTokens),
+			attribute.Int64("gen_ai.usage.output_tokens", c.OutputTokens),
+			attribute.Float64("gen_ai.usage.cost_usd", c.CostUSD),
+		)
+	}
+	span.SetAttributes(attribute.Int("chat.tool_calls", len(reply.ToolCalls)))
+	return reply, err
+}
+
+// endSpan records err on span, if any, and ends it.
+func endSpan(span trace.Span, err error) {
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+	}
+	span.End()
 }
 
 // runTools runs the calls of one reply concurrently and returns their
@@ -172,7 +230,7 @@ func (a *Agent) runTools(ctx context.Context, athleteID uuid.UUID, calls []ToolC
 		emit(e)
 	}
 	for _, c := range calls {
-		safeEmit(Event{Kind: EventToolStart, Tool: c.Name, Args: c.Args})
+		safeEmit(Event{Kind: EventToolStart, ID: c.ID, Tool: c.Name, Args: c.Args})
 	}
 
 	results := make([]Message, len(calls))
@@ -180,12 +238,21 @@ func (a *Agent) runTools(ctx context.Context, athleteID uuid.UUID, calls []ToolC
 	for i, c := range calls {
 		// Each goroutine writes only its own index, so results needs no lock.
 		wg.Go(func() {
-			toolCtx, cancel := context.WithTimeout(ctx, a.limits.ToolTimeout)
+			toolCtx, span := tracer().Start(ctx, "execute_tool "+c.Name,
+				trace.WithAttributes(
+					attribute.String("gen_ai.operation.name", "execute_tool"),
+					attribute.String("gen_ai.tool.name", c.Name),
+					attribute.String("gen_ai.tool.call.id", c.ID),
+				))
+			toolCtx, cancel := context.WithTimeout(toolCtx, a.limits.ToolTimeout)
 			defer cancel()
 			out, err := a.tools.Run(toolCtx, athleteID, c)
-			end := Event{Kind: EventToolEnd, Tool: c.Name}
+			endSpan(span, err)
+			end := Event{Kind: EventToolEnd, ID: c.ID, Tool: c.Name}
 			if err != nil {
 				out, end.Error = a.toolFailure(ctx, c, err)
+			} else {
+				end.Summary, end.View = Summarize(c.Name, out), ViewOf(c.Name, out)
 			}
 			results[i] = Message{Role: RoleTool, ToolCallID: c.ID, Text: out}
 			safeEmit(end)

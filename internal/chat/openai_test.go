@@ -152,6 +152,10 @@ func TestOpenAIAssemblesToolCalls(t *testing.T) {
 	}
 	tools := body["tools"].([]any)
 	fn := tools[0].(map[string]any)["function"].(map[string]any)
+	// The real API rejects tools on a reasoning model unless reasoning is off.
+	if body["reasoning_effort"] != "none" {
+		t.Errorf("reasoning_effort = %v, want none", body["reasoning_effort"])
+	}
 	if len(tools) != 5 || fn["strict"] != true || body["parallel_tool_calls"] != true {
 		t.Errorf("tools = %d, strict %v, parallel %v", len(tools), fn["strict"], body["parallel_tool_calls"])
 	}

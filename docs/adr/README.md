@@ -19,3 +19,4 @@ Short records of significant decisions: the context, what was decided, and what 
 | [0013](0013-cloud-run-for-deployment.md) | Cloud Run for deployment | Proposed |
 | [0014](0014-ai-coaching-summary-runs-asynchronously.md) | AI coaching summary runs asynchronously | Accepted |
 | [0015](0015-coach-chat-agent-loop-hosted-in-the-service.md) | Coach chat: an agent loop hosted in the service | Accepted |
+| [0016](0016-opentelemetry-traces-carried-through-the-outbox.md) | OpenTelemetry traces carried through the outbox | Proposed |

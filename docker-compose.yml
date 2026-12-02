@@ -21,5 +21,12 @@ services:
     ports:
       - "8085:8085"
 
+  # Receives traces over OTLP; UI at http://localhost:16686.
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - "4317:4317"
+      - "16686:16686"
+
 volumes:
   pgdata:

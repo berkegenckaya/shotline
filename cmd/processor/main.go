@@ -21,6 +21,7 @@ import (
 	"os/signal"
 	"strconv"
 	"syscall"
+	"time"
 
 	"cloud.google.com/go/pubsub/v2"
 	"github.com/openai/openai-go/v3"
@@ -57,7 +58,21 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
-	log := telemetry.NewLogger(os.Stdout, cfg.ServiceName, cfg.LogLevel)
+	log := telemetry.NewLogger(os.Stdout, cfg.ServiceName, cfg.GCPProjectID, cfg.LogLevel)
+
+	shutdownTracing, err := telemetry.SetupTracing(ctx, cfg.ServiceName)
+	if err != nil {
+		return fmt.Errorf("tracing: %w", err)
+	}
+	defer func() {
+		// ctx is already cancelled here; give the exporter its own deadline
+		// to flush the last spans.
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdownTracing(sctx); err != nil {
+			log.Warn("flushing traces failed", "err", err)
+		}
+	}()
 
 	maxOutstanding := 50
 	if v := os.Getenv("MAX_OUTSTANDING"); v != "" {
@@ -103,7 +118,7 @@ func run() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", httpx.Liveness)
 	mux.Handle("GET /readyz", httpx.Readiness(map[string]httpx.Check{"postgres": pool.Ping}))
-	srv := httpx.NewServer(cfg.HTTPAddr, httpx.Chain(mux, httpx.Recover(log)))
+	srv := httpx.NewServer(cfg.HTTPAddr, httpx.Chain(httpx.NameSpanByRoute(mux), httpx.Trace(cfg.ServiceName), httpx.Recover(log)))
 
 	// errgroup runs each function in its own goroutine. If one returns an
 	// error, gctx is cancelled so the others stop too; Wait returns the
@@ -115,13 +130,13 @@ func run() error {
 	g.Go(func() error {
 		shots := processor.NewShots(pool, log)
 		return ps.Consume(gctx, client, shotsSubscription,
-			ps.ConsumeOptions{MaxOutstanding: maxOutstanding}, shots.Handle, log)
+			ps.ConsumeOptions{MaxOutstanding: maxOutstanding, DeadLetter: publisher}, shots.Handle, log)
 	})
 	g.Go(func() error {
 		// Few at a time: each message is a model call of several seconds.
 		sessions := processor.NewSessions(pool, coachImpl, log)
 		return ps.Consume(gctx, client, sessionsSubscription,
-			ps.ConsumeOptions{MaxOutstanding: 4}, sessions.Handle, log)
+			ps.ConsumeOptions{MaxOutstanding: 4, DeadLetter: publisher}, sessions.Handle, log)
 	})
 	g.Go(func() error {
 		return httpx.Serve(gctx, srv, cfg.ShutdownTimeout, log)
