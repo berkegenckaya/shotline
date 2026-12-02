@@ -33,6 +33,7 @@ import (
 	"github.com/berkegenckaya/shotline/internal/platform/postgres"
 	"github.com/berkegenckaya/shotline/internal/platform/telemetry"
 	"github.com/berkegenckaya/shotline/internal/stats"
+	"github.com/berkegenckaya/shotline/openapi"
 )
 
 // Run starts the service and blocks until SIGINT or SIGTERM, then shuts
@@ -188,8 +189,9 @@ type deps struct {
 }
 
 // register mounts every route of the service on r. The routes are
-// described in api/openapi.yaml; a test keeps the two in step.
+// described in openapi/openapi.yaml; a test keeps the two in step.
 func register(r httpx.Router, d deps) {
+	r.HandleFunc("GET /openapi.yaml", openapi.Serve)
 	r.HandleFunc("GET /healthz", httpx.Liveness)
 	r.Handle("GET /readyz", httpx.Readiness(map[string]httpx.Check{
 		"postgres": d.db.Ping,
