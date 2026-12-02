@@ -162,3 +162,21 @@ func TestOpenAI(t *testing.T) {
 		})
 	}
 }
+
+func TestPriceFromEnv(t *testing.T) {
+	env := func(m map[string]string) func(string) string {
+		return func(k string) string { return m[k] }
+	}
+	got, err := coach.PriceFromEnv(env(map[string]string{"COACH_PRICE_IN": "0.10", "COACH_PRICE_OUT": "0.5"}))
+	if err != nil || got != (coach.Price{InputPerM: 0.10, OutputPerM: 0.5}) {
+		t.Errorf("PriceFromEnv = %+v, %v", got, err)
+	}
+	if got, err := coach.PriceFromEnv(env(nil)); err != nil || got != (coach.Price{}) {
+		t.Errorf("unset: %+v, %v; want zero price", got, err)
+	}
+	for _, bad := range []string{"-1", "abc", "NaN", "Inf"} {
+		if _, err := coach.PriceFromEnv(env(map[string]string{"COACH_PRICE_OUT": bad})); err == nil {
+			t.Errorf("COACH_PRICE_OUT=%q accepted", bad)
+		}
+	}
+}
