@@ -15,7 +15,7 @@ export SDKROOT ?= $(XCODE_SDK)
 endif
 endif
 
-.PHONY: up down migrate generate run-api device test lint fmt
+.PHONY: up down migrate generate run-api run-processor device replay-dlq test test-short lint fmt
 
 up: ## start postgres + pubsub emulator and apply migrations
 	docker compose up -d --wait postgres
@@ -34,11 +34,20 @@ generate: ## regenerate type-safe query code from db/queries
 run-api:
 	go run ./cmd/ingest-api
 
+run-processor: ## outbox relay + consumers (needs the pubsub emulator from `make up`)
+	PORT=8081 go run ./cmd/processor
+
+replay-dlq: ## republish dead-lettered messages after fixing their cause
+	go run ./cmd/shotctl replay-dlq
+
 device: ## create a demo athlete + device and print its API key
 	go run ./cmd/shotctl create-device -athlete "Demo Golfer" -device "Bay 1"
 
-test:
+test: ## all tests, including Docker-backed integration tests
 	go test -race -count=1 ./...
+
+test-short: ## unit tests only, no Docker needed
+	go test -race -count=1 -short ./...
 
 lint:
 	golangci-lint run
