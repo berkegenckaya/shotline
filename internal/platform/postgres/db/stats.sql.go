@@ -33,13 +33,19 @@ FROM shots s
 JOIN shot_metrics m ON m.shot_id = s.id
 WHERE s.athlete_id = $1
   AND ($2::text IS NULL OR s.club = $2)
+  AND ($3::uuid IS NULL OR s.session_id = $3)
+  AND ($4::timestamptz IS NULL OR s.captured_at >= $4)
+  AND ($5::timestamptz IS NULL OR s.captured_at < $5)
 GROUP BY s.club
 ORDER BY carry_avg DESC
 `
 
 type AthleteClubStatsParams struct {
-	AthleteID uuid.UUID `json:"athlete_id"`
-	Club      *string   `json:"club"`
+	AthleteID uuid.UUID     `json:"athlete_id"`
+	Club      *string       `json:"club"`
+	SessionID uuid.NullUUID `json:"session_id"`
+	Since     *time.Time    `json:"since"`
+	Before    *time.Time    `json:"before"`
 }
 
 type AthleteClubStatsRow struct {
@@ -67,9 +73,16 @@ type AthleteClubStatsRow struct {
 // for a single shot, and smash_avg when no club speed was measured
 // (smash_shots = 0): both come back as 0 here because sqlc cannot infer that
 // an aggregate is nullable, and the service turns them into nulls.
-// Longest clubs first, the order clubs sit in a bag.
+// Optional filters narrow it to one club, one session, or shots captured
+// in [since, before). Longest clubs first, the order clubs sit in a bag.
 func (q *Queries) AthleteClubStats(ctx context.Context, arg AthleteClubStatsParams) ([]AthleteClubStatsRow, error) {
-	rows, err := q.db.Query(ctx, athleteClubStats, arg.AthleteID, arg.Club)
+	rows, err := q.db.Query(ctx, athleteClubStats,
+		arg.AthleteID,
+		arg.Club,
+		arg.SessionID,
+		arg.Since,
+		arg.Before,
+	)
 	if err != nil {
 		return nil, err
 	}

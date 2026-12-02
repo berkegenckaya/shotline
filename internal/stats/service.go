@@ -212,13 +212,31 @@ type SpeedSummary struct {
 	Best float64 `json:"best"`
 }
 
+// ClubFilter narrows ClubStats. The zero value means all of the athlete's
+// shots.
+type ClubFilter struct {
+	Club    string    // one club; "" for all
+	Session uuid.UUID // one session; uuid.Nil for all
+	Since   time.Time // shots captured at or after; zero for no lower bound
+	Before  time.Time // shots captured before; zero for no upper bound
+}
+
 // ClubStats returns per-club stats for athleteID, longest club first.
-// club filters to one club; "" means all clubs. Shots the processor has not
-// handled yet are not counted.
-func (s *Service) ClubStats(ctx context.Context, athleteID uuid.UUID, club string) ([]ClubStats, error) {
+// Shots the processor has not handled yet are not counted. A session that
+// is not the athlete's simply matches no shots.
+func (s *Service) ClubStats(ctx context.Context, athleteID uuid.UUID, f ClubFilter) ([]ClubStats, error) {
 	params := db.AthleteClubStatsParams{AthleteID: athleteID}
-	if club != "" {
-		params.Club = &club
+	if f.Club != "" {
+		params.Club = &f.Club
+	}
+	if f.Session != uuid.Nil {
+		params.SessionID = uuid.NullUUID{UUID: f.Session, Valid: true}
+	}
+	if !f.Since.IsZero() {
+		params.Since = &f.Since
+	}
+	if !f.Before.IsZero() {
+		params.Before = &f.Before
 	}
 	rows, err := db.New(s.pool).AthleteClubStats(ctx, params)
 	if err != nil {

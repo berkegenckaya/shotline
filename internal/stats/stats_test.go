@@ -22,6 +22,7 @@ type fixture struct {
 	pool      *pgxpool.Pool
 	svc       *stats.Service
 	athleteID uuid.UUID
+	deviceID  uuid.UUID
 	sessionID uuid.UUID
 }
 
@@ -45,7 +46,19 @@ func newFixture(t *testing.T, pool *pgxpool.Pool) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &fixture{t: t, pool: pool, svc: stats.NewService(pool), athleteID: athlete.ID, sessionID: session.ID}
+	return &fixture{t: t, pool: pool, svc: stats.NewService(pool), athleteID: athlete.ID, deviceID: device.ID, sessionID: session.ID}
+}
+
+// nextSession starts another session for the same athlete; shots added
+// from now on go to it.
+func (f *fixture) nextSession() {
+	f.t.Helper()
+	session, err := db.New(f.pool).CreateSession(context.Background(),
+		db.CreateSessionParams{AthleteID: f.athleteID, DeviceID: f.deviceID})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.sessionID = session.ID
 }
 
 func (f *fixture) addShots(seqs ...int32) {
@@ -237,7 +250,7 @@ func TestClubStats(t *testing.T) {
 	f.addShots(7)
 
 	t.Run("aggregates per club, longest club first", func(t *testing.T) {
-		clubs, err := f.svc.ClubStats(ctx, f.athleteID, "")
+		clubs, err := f.svc.ClubStats(ctx, f.athleteID, stats.ClubFilter{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -270,7 +283,7 @@ func TestClubStats(t *testing.T) {
 	})
 
 	t.Run("undefined values are null, not zero", func(t *testing.T) {
-		clubs, err := f.svc.ClubStats(ctx, f.athleteID, "driver")
+		clubs, err := f.svc.ClubStats(ctx, f.athleteID, stats.ClubFilter{Club: "driver"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -283,14 +296,63 @@ func TestClubStats(t *testing.T) {
 		}
 	})
 
+	t.Run("filters by session and capture time", func(t *testing.T) {
+		first := f.sessionID
+		f.nextSession()
+		f.addProcessed(1, "7i", 160, 0, nil)
+
+		clubs, err := f.svc.ClubStats(ctx, f.athleteID, stats.ClubFilter{Session: f.sessionID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(clubs) != 1 || clubs[0].Club != "7i" || clubs[0].Shots != 1 || !near(clubs[0].Carry.Avg, 160) {
+			t.Errorf("second session = %+v, want one 7i shot of 160", clubs)
+		}
+		clubs, err = f.svc.ClubStats(ctx, f.athleteID, stats.ClubFilter{Session: first, Club: "7i"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(clubs) != 1 || clubs[0].Shots != 5 {
+			t.Errorf("first session 7i = %+v, want its 5 shots only", clubs)
+		}
+
+		// Every fixture shot was captured just now.
+		hour := time.Hour
+		for _, tc := range []struct {
+			name   string
+			filter stats.ClubFilter
+			clubs  int
+		}{
+			{"window around now", stats.ClubFilter{Since: time.Now().Add(-hour), Before: time.Now().Add(hour)}, 2},
+			{"all before an hour ago", stats.ClubFilter{Before: time.Now().Add(-hour)}, 0},
+			{"all from an hour ahead", stats.ClubFilter{Since: time.Now().Add(hour)}, 0},
+		} {
+			clubs, err := f.svc.ClubStats(ctx, f.athleteID, tc.filter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(clubs) != tc.clubs {
+				t.Errorf("%s: %d clubs, want %d", tc.name, len(clubs), tc.clubs)
+			}
+		}
+	})
+
 	t.Run("athletes only see their own shots", func(t *testing.T) {
 		other := newFixture(t, pool)
-		clubs, err := other.svc.ClubStats(ctx, other.athleteID, "")
+		clubs, err := other.svc.ClubStats(ctx, other.athleteID, stats.ClubFilter{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(clubs) != 0 {
 			t.Errorf("new athlete sees %d clubs, want 0", len(clubs))
+		}
+		// Naming someone else's session does not help either.
+		clubs, err = other.svc.ClubStats(ctx, other.athleteID, stats.ClubFilter{Session: f.sessionID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(clubs) != 0 {
+			t.Errorf("other athlete's session gives %d clubs, want 0", len(clubs))
 		}
 	})
 }

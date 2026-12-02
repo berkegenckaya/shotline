@@ -23,7 +23,8 @@ type Querier interface {
 	// for a single shot, and smash_avg when no club speed was measured
 	// (smash_shots = 0): both come back as 0 here because sqlc cannot infer that
 	// an aggregate is nullable, and the service turns them into nulls.
-	// Longest clubs first, the order clubs sit in a bag.
+	// Optional filters narrow it to one club, one session, or shots captured
+	// in [since, before). Longest clubs first, the order clubs sit in a bag.
 	AthleteClubStats(ctx context.Context, arg AthleteClubStatsParams) ([]AthleteClubStatsRow, error)
 	// What an athlete has asked and spent since a point in time, across all
 	// their conversations: the daily limit is checked against this.

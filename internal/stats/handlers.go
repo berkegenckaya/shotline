@@ -106,7 +106,7 @@ func (h *Handler) clubStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	clubs, err := h.svc.ClubStats(r.Context(), athleteID, r.URL.Query().Get("club"))
+	clubs, err := h.svc.ClubStats(r.Context(), athleteID, ClubFilter{Club: r.URL.Query().Get("club")})
 	if err != nil {
 		h.log.ErrorContext(r.Context(), "club stats failed", "err", err,
 			"request_id", httpx.RequestID(r.Context()))
