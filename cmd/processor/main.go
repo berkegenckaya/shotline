@@ -143,15 +143,9 @@ func newCoach(log *slog.Logger) (coach.Coach, error) {
 	}
 	switch kind {
 	case "openai":
-		var price coach.Price
-		for env, dst := range map[string]*float64{"COACH_PRICE_IN": &price.InputPerM, "COACH_PRICE_OUT": &price.OutputPerM} {
-			if v := os.Getenv(env); v != "" {
-				f, err := strconv.ParseFloat(v, 64)
-				if err != nil || f < 0 {
-					return nil, fmt.Errorf("%s: want a non-negative number, got %q", env, v)
-				}
-				*dst = f
-			}
+		price, err := coach.PriceFromEnv(os.Getenv)
+		if err != nil {
+			return nil, err
 		}
 		model := cmp.Or(os.Getenv("COACH_MODEL"), coach.DefaultModel)
 		c := coach.NewOpenAI(openai.NewClient(), model, price) // reads OPENAI_API_KEY

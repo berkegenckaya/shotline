@@ -103,7 +103,7 @@ func TestStream(t *testing.T) {
 
 	hub := live.NewHub(quiet, live.DefaultBuffer)
 	shutdown := make(chan struct{})
-	h := live.NewHandler(hub, stats.NewService(pool), live.NewTokens([]byte("secret"), time.Hour), quiet, shutdown)
+	h := live.NewHandler(hub, stats.NewService(pool), auth.NewTokens(auth.PurposeWatch, []byte("secret"), time.Hour), quiet, shutdown)
 	mux := http.NewServeMux()
 	h.Register(mux, ingest.NewService(pool))
 	srv := httptest.NewServer(mux)

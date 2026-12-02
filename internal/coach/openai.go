@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"time"
 
 	"github.com/openai/openai-go/v3"
@@ -106,4 +108,25 @@ func (c *OpenAI) Summarize(ctx context.Context, in Input) (Result, error) {
 		return res, fmt.Errorf("%w: decode: %w", ErrInvalid, err)
 	}
 	return res, nil
+}
+
+// PriceFromEnv reads a Price from COACH_PRICE_IN and COACH_PRICE_OUT, in USD
+// per million tokens. Unset variables leave that side zero.
+func PriceFromEnv(getenv func(string) string) (Price, error) {
+	var price Price
+	for _, v := range []struct {
+		env string
+		dst *float64
+	}{{"COACH_PRICE_IN", &price.InputPerM}, {"COACH_PRICE_OUT", &price.OutputPerM}} {
+		s := getenv(v.env)
+		if s == "" {
+			continue
+		}
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil || f < 0 || math.IsInf(f, 0) || math.IsNaN(f) {
+			return Price{}, fmt.Errorf("%s: want a non-negative number, got %q", v.env, s)
+		}
+		*v.dst = f
+	}
+	return price, nil
 }

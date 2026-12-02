@@ -151,5 +151,19 @@ They follow the same principles as the rest of the system:
   stand-in for the API, so they check the request and the parsing without
   network or cost.
 
-Next is a coach chat: an agent that decides which of the athlete's data to
-look at, through read-only tools ([ADR 0015](adr/0015-coach-chat-agent-loop-hosted-in-the-service.md)).
+The coach chat is an agent: the model decides which of the athlete's data
+to look at, through read-only tools, in a loop we host
+([ADR 0015](adr/0015-coach-chat-agent-loop-hosted-in-the-service.md)).
+On top of the principles above:
+
+- **Authorization in code.** The athlete id is never something the model
+  writes. Tools get it from the verified token; the worst a confused or
+  manipulated model can do is name a session, and another athlete's
+  session is "not found". A test asks every tool for a stranger's session.
+- **Bounded.** Steps, cost and context are limited per answer and per
+  conversation, and questions and spend per athlete per day. The last
+  step is offered no tools, so a limit ends in an answer, not an error.
+- **Tested without a model, then evaluated with one.** A scripted model
+  drives the loop through tool calls, parallel calls, timeouts, failures
+  and limits. A small opt-in eval runs fixed questions over fixed data
+  against the real model and checks tool choice and quoted numbers.

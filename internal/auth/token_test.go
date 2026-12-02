@@ -1,4 +1,4 @@
-package live
+package auth
 
 import (
 	"errors"
@@ -10,7 +10,7 @@ import (
 
 func TestTokens(t *testing.T) {
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	tokens := NewTokens([]byte("test-secret"), time.Hour)
+	tokens := NewTokens(PurposeWatch, []byte("test-secret"), time.Hour)
 	tokens.now = func() time.Time { return now }
 	session := uuid.New()
 
@@ -35,10 +35,21 @@ func TestTokens(t *testing.T) {
 	})
 
 	t.Run("token signed with another secret is rejected", func(t *testing.T) {
-		other := NewTokens([]byte("other-secret"), time.Hour)
+		other := NewTokens(PurposeWatch, []byte("other-secret"), time.Hour)
 		other.now = tokens.now
 		forged, _ := other.Issue(session)
 		if _, err := tokens.Verify(forged); !errors.Is(err, ErrBadToken) {
+			t.Fatalf("err = %v, want ErrBadToken", err)
+		}
+	})
+
+	t.Run("token issued for another purpose is rejected", func(t *testing.T) {
+		// Same secret, same subject: only the purpose differs. A watch
+		// token for a session must not open the chat of an athlete whose
+		// id happens to be the same bytes.
+		chat := NewTokens(PurposeChat, []byte("test-secret"), time.Hour)
+		chat.now = tokens.now
+		if _, err := chat.Verify(token); !errors.Is(err, ErrBadToken) {
 			t.Fatalf("err = %v, want ErrBadToken", err)
 		}
 	})

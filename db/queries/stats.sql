@@ -38,7 +38,8 @@ WHERE s.id = @shot_id AND s.session_id = @session_id;
 -- for a single shot, and smash_avg when no club speed was measured
 -- (smash_shots = 0): both come back as 0 here because sqlc cannot infer that
 -- an aggregate is nullable, and the service turns them into nulls.
--- Longest clubs first, the order clubs sit in a bag.
+-- Optional filters narrow it to one club, one session, or shots captured
+-- in [since, before). Longest clubs first, the order clubs sit in a bag.
 SELECT
     s.club,
     count(*)::integer                                              AS shots,
@@ -59,5 +60,8 @@ FROM shots s
 JOIN shot_metrics m ON m.shot_id = s.id
 WHERE s.athlete_id = @athlete_id
   AND (sqlc.narg(club)::text IS NULL OR s.club = sqlc.narg(club))
+  AND (sqlc.narg(session_id)::uuid IS NULL OR s.session_id = sqlc.narg(session_id))
+  AND (sqlc.narg(since)::timestamptz IS NULL OR s.captured_at >= sqlc.narg(since))
+  AND (sqlc.narg(before)::timestamptz IS NULL OR s.captured_at < sqlc.narg(before))
 GROUP BY s.club
 ORDER BY carry_avg DESC;

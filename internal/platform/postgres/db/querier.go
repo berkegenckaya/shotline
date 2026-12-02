@@ -15,6 +15,7 @@ type Querier interface {
 	// Transaction-scoped advisory lock: concurrent requests with the same key
 	// queue up here instead of both executing. Released on commit/rollback.
 	AcquireIdempotencyLock(ctx context.Context, arg AcquireIdempotencyLockParams) error
+	AppendChatMessage(ctx context.Context, arg AppendChatMessageParams) error
 	// Per-club aggregates over processed shots (unprocessed ones have no
 	// metrics yet). Percentiles show the spread a plain average hides: a few
 	// topped shots drag the mean down while the median barely moves.
@@ -22,8 +23,12 @@ type Querier interface {
 	// for a single shot, and smash_avg when no club speed was measured
 	// (smash_shots = 0): both come back as 0 here because sqlc cannot infer that
 	// an aggregate is nullable, and the service turns them into nulls.
-	// Longest clubs first, the order clubs sit in a bag.
+	// Optional filters narrow it to one club, one session, or shots captured
+	// in [since, before). Longest clubs first, the order clubs sit in a bag.
 	AthleteClubStats(ctx context.Context, arg AthleteClubStatsParams) ([]AthleteClubStatsRow, error)
+	// What an athlete has asked and spent since a point in time, across all
+	// their conversations: the daily limit is checked against this.
+	ChatUsageSince(ctx context.Context, arg ChatUsageSinceParams) (ChatUsageSinceRow, error)
 	// SKIP LOCKED lets several relay instances run at once: each claims a
 	// different batch instead of blocking on (or double-publishing) the same rows.
 	ClaimOutboxBatch(ctx context.Context, limit int32) ([]ClaimOutboxBatchRow, error)
@@ -36,11 +41,15 @@ type Querier interface {
 	CountSessionMetrics(ctx context.Context, sessionID uuid.UUID) (int32, error)
 	CountShotsInSession(ctx context.Context, sessionID uuid.UUID) (int64, error)
 	CreateAthlete(ctx context.Context, arg CreateAthleteParams) (Athlete, error)
+	CreateConversation(ctx context.Context, athleteID uuid.UUID) (ChatConversation, error)
 	CreateDevice(ctx context.Context, arg CreateDeviceParams) (CreateDeviceRow, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	DeletePublishedOutbox(ctx context.Context, before time.Time) (int64, error)
 	GetActiveDeviceByKeyHash(ctx context.Context, apiKeyHash []byte) (GetActiveDeviceByKeyHashRow, error)
 	GetAthlete(ctx context.Context, id uuid.UUID) (Athlete, error)
+	// Scoped to the athlete, like sessions: someone else's conversation looks
+	// the same as a missing one.
+	GetConversation(ctx context.Context, arg GetConversationParams) (ChatConversation, error)
 	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (GetIdempotencyKeyRow, error)
 	// Scoped to the caller's athlete: another athlete's session looks the same
 	// as a missing one, so ids cannot be probed.
@@ -52,6 +61,11 @@ type Querier interface {
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
 	InsertShot(ctx context.Context, arg InsertShotParams) (Shot, error)
 	InsertShotMetrics(ctx context.Context, arg InsertShotMetricsParams) error
+	// An athlete's sessions, newest first, with how many shots each has and
+	// which clubs were hit. Optionally limited to sessions started in
+	// [since, before).
+	ListAthleteSessions(ctx context.Context, arg ListAthleteSessionsParams) ([]ListAthleteSessionsRow, error)
+	ListChatMessages(ctx context.Context, conversationID uuid.UUID) ([]ChatMessage, error)
 	// Keyset (cursor) pagination: "after seq N" instead of OFFSET, so a page
 	// costs the same no matter how deep it is and shots arriving meanwhile
 	// cannot shift rows between pages. Served by the (session_id, seq) unique index.

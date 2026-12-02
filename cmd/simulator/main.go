@@ -78,7 +78,15 @@ func run() error {
 	if err := c.post(ctx, "/v1/sessions/"+session.ID+"/watch-token", "", nil, &watch); err != nil {
 		return fmt.Errorf("watch token: %w", err)
 	}
-	fmt.Printf("session %s\nwatch live: %s%s\n\n", session.ID, c.base, watch.WatchURL)
+	// The chat token rides in the URL fragment, which the browser keeps to
+	// itself: it is never sent to a server or in a Referer header.
+	var chat struct {
+		Token string `json:"token"`
+	}
+	if err := c.post(ctx, "/v1/chat/token", "", nil, &chat); err != nil {
+		return fmt.Errorf("chat token: %w", err)
+	}
+	fmt.Printf("session %s\nwatch live: %s%s#chat=%s\n\n", session.ID, c.base, watch.WatchURL, chat.Token)
 
 	for i := range *shots {
 		if i > 0 {

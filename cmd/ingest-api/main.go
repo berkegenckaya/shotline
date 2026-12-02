@@ -2,17 +2,24 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
+	"github.com/openai/openai-go/v3"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/berkegenckaya/shotline/internal/auth"
+	"github.com/berkegenckaya/shotline/internal/chat"
+	"github.com/berkegenckaya/shotline/internal/coach"
 	"github.com/berkegenckaya/shotline/internal/events"
 	"github.com/berkegenckaya/shotline/internal/ingest"
 	"github.com/berkegenckaya/shotline/internal/live"
@@ -64,12 +71,26 @@ func run() error {
 		_, _ = rand.Read(secret)
 	}
 
+	chatModel, err := newChatModel(log)
+	if err != nil {
+		return err
+	}
+	daily, err := chatDailyLimits()
+	if err != nil {
+		return err
+	}
+
 	ingestSvc := ingest.NewService(db)
 	statsSvc := stats.NewService(db)
 	hub := live.NewHub(log, live.DefaultBuffer)
 	ingest.NewHandler(ingestSvc, log).Register(mux)
 	stats.NewHandler(statsSvc, log).Register(mux, ingestSvc)
-	live.NewHandler(hub, statsSvc, live.NewTokens(secret, time.Hour), log, ctx.Done()).Register(mux, ingestSvc)
+	live.NewHandler(hub, statsSvc, auth.NewTokens(auth.PurposeWatch, secret, time.Hour), log, ctx.Done()).Register(mux, ingestSvc)
+	agent := chat.NewAgent(chatModel, chat.NewTools(statsSvc), chat.DefaultLimits(), log)
+	// Same secret as watch tokens: the purpose in each signature keeps the
+	// two kinds apart.
+	chatTokens := auth.NewTokens(auth.PurposeChat, secret, time.Hour)
+	chat.NewHandler(agent, chat.NewStore(db), chatTokens, daily, log).Register(mux, ingestSvc)
 	mux.HandleFunc("/", httpx.NotFound)
 
 	handler := httpx.Chain(mux,
@@ -87,4 +108,58 @@ func run() error {
 		return httpx.Serve(gctx, httpx.NewServer(cfg.HTTPAddr, handler), cfg.ShutdownTimeout, log)
 	})
 	return g.Wait()
+}
+
+// newChatModel picks the model behind the coach chat with the same
+// settings as the processor's coach: COACH ("openai" or "fake"; unset
+// means openai when OPENAI_API_KEY is set), COACH_MODEL and the
+// COACH_PRICE_IN/OUT prices that the per-answer cost limit is counted in.
+func newChatModel(log *slog.Logger) (chat.Model, error) {
+	kind := os.Getenv("COACH")
+	if kind == "" {
+		kind = "fake"
+		if os.Getenv("OPENAI_API_KEY") != "" {
+			kind = "openai"
+		}
+	}
+	switch kind {
+	case "openai":
+		price, err := coach.PriceFromEnv(os.Getenv)
+		if err != nil {
+			return nil, err
+		}
+		if price == (coach.Price{}) {
+			log.Warn("chat: COACH_PRICE_IN/OUT not set; answers are not cost-limited")
+		}
+		model := cmp.Or(os.Getenv("COACH_MODEL"), coach.DefaultModel)
+		log.Info("chat", "kind", kind, "model", model)
+		return chat.NewOpenAI(openai.NewClient(), model, price), nil // reads OPENAI_API_KEY
+	case "fake":
+		log.Warn("chat: using the offline coach; set OPENAI_API_KEY for real answers")
+		return chat.Fake{}, nil
+	default:
+		return nil, fmt.Errorf("COACH: unknown coach %q (want openai or fake)", kind)
+	}
+}
+
+// chatDailyLimits reads CHAT_DAILY_QUESTIONS (default 50) and
+// CHAT_DAILY_COST_USD (default 1.00) per athlete per UTC day; 0 turns a
+// limit off.
+func chatDailyLimits() (chat.DailyLimits, error) {
+	l := chat.DailyLimits{Questions: 50, CostUSD: 1.00}
+	if v := os.Getenv("CHAT_DAILY_QUESTIONS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return l, fmt.Errorf("CHAT_DAILY_QUESTIONS: want a non-negative integer, got %q", v)
+		}
+		l.Questions = n
+	}
+	if v := os.Getenv("CHAT_DAILY_COST_USD"); v != "" {
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil || !(f >= 0) {
+			return l, fmt.Errorf("CHAT_DAILY_COST_USD: want a non-negative number, got %q", v)
+		}
+		l.CostUSD = f
+	}
+	return l, nil
 }
