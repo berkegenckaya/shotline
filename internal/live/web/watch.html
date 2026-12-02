@@ -41,6 +41,7 @@
   .status i { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); }
   .status[data-state=live] i { background: var(--live); animation: beat 2s infinite; }
   .status[data-state=closed] i { background: var(--stop); }
+  .status[data-state=over] i { background: var(--on-turf-soft); }
   @keyframes beat { 0%,100% { box-shadow: 0 0 0 0 rgba(127,220,140,.55); } 60% { box-shadow: 0 0 0 7px rgba(127,220,140,0); } }
 
   .stage { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(340px, .9fr); gap: 24px; padding: 0 28px 28px; }
@@ -73,6 +74,16 @@
   .legend { display: flex; gap: 16px; font-size: 12px; color: var(--ink-soft); margin-top: 4px; }
   .legend span::before { content: ""; display: inline-block; width: 16px; height: 0; margin-right: 6px; vertical-align: middle; border-top: 2px solid currentColor; }
   .legend .avg::before { border-top-style: dashed; }
+
+  .coach .headline { font-size: 21px; font-weight: 700; line-height: 1.3; margin: 12px 0 4px; text-wrap: pretty; }
+  .coach h3 { font-size: 13px; font-weight: 700; color: var(--ink-soft); margin: 16px 0 6px; }
+  .coach ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .coach li { display: grid; grid-template-columns: 12px 1fr; gap: 2px 10px; }
+  .coach li i { width: 10px; height: 10px; border-radius: 50%; margin-top: 6px; }
+  .coach li b { font-weight: 700; }
+  .coach .drill { grid-column: 2; color: var(--ink-soft); }
+  .coach .drill::before { content: "Try this: "; font-weight: 700; color: var(--ink); }
+  .coach .skipped { color: var(--ink-soft); margin: 10px 0 0; }
 
   .bag { margin-top: 14px; }
   .bag svg { display: block; width: 100%; }
@@ -133,6 +144,11 @@
   </section>
 
   <div class="boards">
+    <section class="board coach" id="coach" aria-live="polite" hidden>
+      <div class="head"><h2>Coach's notes</h2><span class="aside" id="coach-by"></span></div>
+      <div id="coach-body"></div>
+    </section>
+
     <section class="board" aria-live="polite">
       <div class="head">
         <span class="club" id="last-club">Last shot</span>
@@ -195,7 +211,7 @@ const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const sessionId = location.pathname.split("/").pop();
 const token = new URLSearchParams(location.search).get("token") || "";
 const shots = new Map(); // id -> shot; upserted because the stream may repeat one
-let latestId = null, ready = false;
+let latestId = null, ready = false, sessionOver = false;
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -223,11 +239,12 @@ function connect() {
     if (fresh) latestId = shot.id;
     render(fresh ? shot.id : null);
   });
+  es.addEventListener("summary", e => renderCoach(JSON.parse(e.data)));
   es.addEventListener("ready", () => {
     ready = true;
     const newest = [...shots.values()].sort((a, b) => b.seq - a.seq)[0];
     latestId = newest ? newest.id : null;
-    setStatus("live", "Live");
+    setStatus(sessionOver ? "over" : "live", sessionOver ? "Session over" : "Live");
     render(null);
   });
   es.onerror = () => {
@@ -235,6 +252,37 @@ function connect() {
     if (es.readyState === EventSource.CLOSED) setStatus("closed", "Link expired. Ask for a new watch link.");
     else { ready = false; setStatus("connecting", "Reconnecting"); }
   };
+}
+
+// ---- coach -------------------------------------------------------------------
+// A summary only exists once the session is closed, so it also ends "Live".
+function renderCoach(c) {
+  if (c.status === "pending") return;
+  sessionOver = true;
+  setStatus("over", "Session over");
+  const body = $("coach-body");
+  if (c.status === "skipped" || !c.summary) {
+    $("coach-by").textContent = "";
+    body.replaceChildren(el("p", { className: "skipped", textContent:
+      "This session was too short for notes. Hit at least ten shots next time." }));
+  } else {
+    const s = c.summary;
+    const item = (club, ...kids) => el("li", {}, el("i", { style: `background:${clubColor(club)}` }), el("span", {}, ...kids));
+    $("coach-by").textContent = c.model === "fake" ? "rule-based" : "written by AI";
+    $("coach-by").title = [c.model, c.prompt_version && `prompt ${c.prompt_version}`].filter(Boolean).join(", ");
+    body.replaceChildren(
+      el("p", { className: "headline", textContent: s.headline }),
+      el("h3", { textContent: "Went well" }),
+      el("ul", {}, ...s.strengths.map(n => item(n.club, el("b", { textContent: clubName(n.club) + ". " }), n.note))),
+      el("h3", { textContent: "Next time" }),
+      el("ul", {}, ...s.focus.map(d => {
+        const li = item(d.club, el("b", { textContent: clubName(d.club) + ". " }), d.issue);
+        li.append(el("span", { className: "drill", textContent: d.drill }));
+        return li;
+      })),
+    );
+  }
+  $("coach").hidden = false;
 }
 
 // ---- render ------------------------------------------------------------------

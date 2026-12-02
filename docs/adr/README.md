@@ -17,4 +17,5 @@ Short records of significant decisions: the context, what was decided, and what 
 | [0011](0011-one-embedded-html-page-for-the-live-view.md) | One embedded HTML page for the live view | Accepted |
 | [0012](0012-store-si-units-convert-at-the-edges.md) | Store SI units, convert at the edges | Accepted |
 | [0013](0013-cloud-run-for-deployment.md) | Cloud Run for deployment | Proposed |
-| [0014](0014-ai-coaching-summary-runs-asynchronously.md) | AI coaching summary runs asynchronously | Proposed |
+| [0014](0014-ai-coaching-summary-runs-asynchronously.md) | AI coaching summary runs asynchronously | Accepted |
+| [0015](0015-coach-chat-agent-loop-hosted-in-the-service.md) | Coach chat: an agent loop hosted in the service | Proposed |

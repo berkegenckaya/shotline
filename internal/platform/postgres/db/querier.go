@@ -28,18 +28,26 @@ type Querier interface {
 	// different batch instead of blocking on (or double-publishing) the same rows.
 	ClaimOutboxBatch(ctx context.Context, limit int32) ([]ClaimOutboxBatchRow, error)
 	CloseSession(ctx context.Context, id uuid.UUID) (Session, error)
+	// Per-club numbers for the coach. With in_session = true: this session.
+	// With in_session = false: the athlete's other sessions, limited to clubs.
+	ClubLines(ctx context.Context, arg ClubLinesParams) ([]ClubLinesRow, error)
+	// Shots of the session whose metrics are stored. The close event can arrive
+	// before the last shots are processed; the coach waits until this matches.
+	CountSessionMetrics(ctx context.Context, sessionID uuid.UUID) (int32, error)
 	CountShotsInSession(ctx context.Context, sessionID uuid.UUID) (int64, error)
 	CreateAthlete(ctx context.Context, arg CreateAthleteParams) (Athlete, error)
 	CreateDevice(ctx context.Context, arg CreateDeviceParams) (CreateDeviceRow, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	DeletePublishedOutbox(ctx context.Context, before time.Time) (int64, error)
 	GetActiveDeviceByKeyHash(ctx context.Context, apiKeyHash []byte) (GetActiveDeviceByKeyHashRow, error)
+	GetAthlete(ctx context.Context, id uuid.UUID) (Athlete, error)
 	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (GetIdempotencyKeyRow, error)
 	// Scoped to the caller's athlete: another athlete's session looks the same
 	// as a missing one, so ids cannot be probed.
 	GetSessionForAthlete(ctx context.Context, arg GetSessionForAthleteParams) (Session, error)
 	// One shot with its metrics, for pushing to live views once processed.
 	GetSessionShot(ctx context.Context, arg GetSessionShotParams) (GetSessionShotRow, error)
+	GetSessionSummary(ctx context.Context, sessionID uuid.UUID) (SessionSummary, error)
 	IncrementSessionShotCount(ctx context.Context, sessionID uuid.UUID) error
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
 	InsertShot(ctx context.Context, arg InsertShotParams) (Shot, error)
@@ -59,6 +67,8 @@ type Querier interface {
 	// Delivered to listeners only when the transaction commits.
 	Notify(ctx context.Context, arg NotifyParams) error
 	SaveIdempotencyKey(ctx context.Context, arg SaveIdempotencyKeyParams) error
+	// Written once per session, in the same transaction as the dedupe row.
+	SaveSessionCoaching(ctx context.Context, arg SaveSessionCoachingParams) error
 }
 
 var _ Querier = (*Queries)(nil)

@@ -20,11 +20,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Event says a shot of a session has been processed. It matches the
-// NOTIFY payload the processor sends.
+// Event says something about a session changed. SessionID and ShotID come
+// from the NOTIFY payload the processor sends; Channel is the channel it
+// arrived on, which tells a processed shot from a stored summary.
 type Event struct {
 	SessionID uuid.UUID `json:"session_id"`
-	ShotID    uuid.UUID `json:"shot_id"`
+	ShotID    uuid.UUID `json:"shot_id"` // zero for a summary
+	Channel   string    `json:"-"`
 }
 
 // DefaultBuffer is how many events a subscriber may fall behind before
@@ -116,15 +118,15 @@ func (h *Hub) Subscribers(session uuid.UUID) int {
 	return len(h.subs[session])
 }
 
-// Listen LISTENs on a Postgres channel and publishes every notification
+// Listen LISTENs on Postgres channels and publishes every notification
 // until ctx is cancelled, reconnecting with backoff if the connection drops.
 // Notifications sent while disconnected are lost; clients cover the gap by
 // reading from the database when they (re)connect.
-func (h *Hub) Listen(ctx context.Context, pool *pgxpool.Pool, channel string) error {
+func (h *Hub) Listen(ctx context.Context, pool *pgxpool.Pool, channels ...string) error {
 	const maxBackoff = 30 * time.Second
 	backoff := time.Second
 	for {
-		listened, err := h.listenOnce(ctx, pool, channel)
+		listened, err := h.listenOnce(ctx, pool, channels)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -143,7 +145,7 @@ func (h *Hub) Listen(ctx context.Context, pool *pgxpool.Pool, channel string) er
 
 // listenOnce runs one LISTEN connection until it fails. listened reports
 // whether LISTEN itself succeeded.
-func (h *Hub) listenOnce(ctx context.Context, pool *pgxpool.Pool, channel string) (listened bool, err error) {
+func (h *Hub) listenOnce(ctx context.Context, pool *pgxpool.Pool, channels []string) (listened bool, err error) {
 	pc, err := pool.Acquire(ctx)
 	if err != nil {
 		return false, fmt.Errorf("acquire: %w", err)
@@ -153,10 +155,13 @@ func (h *Hub) listenOnce(ctx context.Context, pool *pgxpool.Pool, channel string
 	conn := pc.Hijack()
 	defer func() { _ = conn.Close(context.Background()) }()
 
-	if _, err := conn.Exec(ctx, "LISTEN "+pgx.Identifier{channel}.Sanitize()); err != nil {
-		return false, fmt.Errorf("listen: %w", err)
+	// One connection can LISTEN on any number of channels.
+	for _, ch := range channels {
+		if _, err := conn.Exec(ctx, "LISTEN "+pgx.Identifier{ch}.Sanitize()); err != nil {
+			return false, fmt.Errorf("listen %s: %w", ch, err)
+		}
 	}
-	h.log.Info("live listener connected", "channel", channel)
+	h.log.Info("live listener connected", "channels", channels)
 
 	for {
 		n, err := conn.WaitForNotification(ctx)
@@ -168,6 +173,7 @@ func (h *Hub) listenOnce(ctx context.Context, pool *pgxpool.Pool, channel string
 			h.log.Warn("bad live notification", "payload", n.Payload, "err", err)
 			continue
 		}
+		ev.Channel = n.Channel
 		h.Publish(ev)
 	}
 }

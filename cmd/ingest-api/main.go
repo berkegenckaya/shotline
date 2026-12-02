@@ -81,7 +81,7 @@ func run() error {
 	// Both run until ctx is cancelled; if either fails, gctx cancels the other.
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
-		return hub.Listen(gctx, db, events.ShotProcessedChannel)
+		return hub.Listen(gctx, db, events.ShotProcessedChannel, events.SessionSummaryChannel)
 	})
 	g.Go(func() error {
 		return httpx.Serve(gctx, httpx.NewServer(cfg.HTTPAddr, handler), cfg.ShutdownTimeout, log)

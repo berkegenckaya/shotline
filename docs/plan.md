@@ -16,7 +16,8 @@ done properly, with tests for its failure paths.
 3. Athletes get their numbers back: shots per session, and per-club
    averages, spread and personal bests.
 4. A session can be watched live.
-5. When a session closes, an AI coaching summary is produced (planned).
+5. When a session closes, an AI coaching summary is produced.
+6. Athletes can ask a coach questions about their own data (planned).
 
 ## Principles
 
@@ -41,10 +42,11 @@ done properly, with tests for its failure paths.
 | 2 | Ingest API | Device API keys, sessions and shots, validation, RFC 9457 errors, idempotency keys, outbox writes | Done |
 | 3 | Event pipeline | Outbox relay, Pub/Sub with ordering and dead-lettering, idempotent processor, ball-flight model, `replay-dlq` | Done |
 | 4 | Read side and live view | Shots with cursor pagination, per-club stats, LISTEN/NOTIFY hub, watch tokens, SSE, watch page, fake launch monitor | Done |
-| 5 | AI coaching | Summary when a session closes: asynchronous, schema-validated, versioned prompts, cost logging, deterministic fake for tests | Next |
-| 6 | Observability and quality | OpenTelemetry traces carried across Pub/Sub, metrics, CI (lint, race tests, build, AI review on pull requests), k6 load test with numbers in the README | Planned |
-| 7 | Deployment | Container images, Terraform, Cloud Run and Cloud SQL, Secret Manager, budget alert; Kubernetes manifests checked in CI | Planned |
-| 8 | Documentation | README, ADRs, AI workflow (done); OpenAPI spec and an architecture page (planned) | In progress |
+| 5 | AI coaching summary | Summary when a session closes: asynchronous, strict structured output plus our own validation, versioned prompt, cost per call, shown live on the watch page, deterministic fake for tests ([ADR 0014](adr/0014-ai-coaching-summary-runs-asynchronously.md)) | Done |
+| 6 | Coach chat (agent) | Chat on the watch page; a tool-calling loop hosted in the service with read-only, athlete-scoped tools, step and cost limits, append-only history, streamed answers, scripted fake model for tests and an opt-in eval set ([ADR 0015](adr/0015-coach-chat-agent-loop-hosted-in-the-service.md)) | Next |
+| 7 | Observability and quality | OpenTelemetry traces carried across Pub/Sub, metrics, permanent errors sent straight to the dead-letter topic, CI (lint, race tests, build, AI review on pull requests), k6 load test with numbers in the README | Planned |
+| 8 | Deployment | Container images, Terraform, Cloud Run and Cloud SQL, Secret Manager, budget alert; Kubernetes manifests checked in CI | Planned |
+| 9 | Documentation | README, ADRs, AI workflow (done); OpenAPI spec and an architecture page (planned) | In progress |
 
 The minimum to show is phases 1 to 4 plus a basic deployment. Everything
 after that is added on top without changing the core.
