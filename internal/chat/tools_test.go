@@ -253,3 +253,33 @@ func TestSummarize(t *testing.T) {
 		}
 	}
 }
+
+func TestViewOf(t *testing.T) {
+	a, b := uuid.New(), uuid.New()
+	compare := fmt.Sprintf(`{"session_a":{"session_id":%q,"clubs":[{"club":"dr","carry_avg_yd":230},{"club":"7i","carry_avg_yd":150}]},
+		"session_b":{"session_id":%q,"clubs":[{"club":"dr","carry_avg_yd":240},{"club":"pw","carry_avg_yd":110}]}}`, a, b)
+	v := chat.ViewOf("compare_sessions", compare)
+	if v == nil || v.Kind != "compare" || len(v.Compare) != 3 || v.A.ID != a || v.B.ID != b {
+		t.Fatalf("compare view = %+v", v)
+	}
+	// Clubs keep the first session's order; a club hit in only one session
+	// has an empty other side.
+	if dr, iron, pw := v.Compare[0], v.Compare[1], v.Compare[2]; dr.Club != "dr" || dr.A == nil || dr.B == nil ||
+		iron.Club != "7i" || iron.B != nil || pw.Club != "pw" || pw.A != nil {
+		t.Errorf("compare rows = %+v", v.Compare)
+	}
+
+	if v := chat.ViewOf("get_shots", `{"shots":[{"seq":1,"carry_yd":null},{"seq":2,"carry_yd":150,"offline_yd":-3}]}`); v == nil || len(v.Shots) != 1 || v.Shots[0].Seq != 2 {
+		t.Errorf("shots view = %+v, want only the processed shot", v)
+	}
+	for tool, result := range map[string]string{
+		"get_club_stats":      `{"clubs":[]}`,
+		"get_shots":           `{"error":"session x not found"}`,
+		"get_session_summary": `{"status":"ready"}`,
+		"list_sessions":       `{"sessions":[]}`,
+	} {
+		if v := chat.ViewOf(tool, result); v != nil {
+			t.Errorf("ViewOf(%s, %s) = %+v, want nil", tool, result, v)
+		}
+	}
+}

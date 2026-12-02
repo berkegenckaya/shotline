@@ -551,3 +551,105 @@ func Summarize(tool, result string) string {
 	}
 	return ""
 }
+
+// View is what a tool found, shaped for drawing next to the answer: the
+// numbers on screen come from the data, not from the model's sentence.
+// Kind says which shape it is; the other fields are set accordingly.
+type View struct {
+	Kind     string        `json:"kind"` // "clubs", "compare", "shots" or "sessions"
+	Clubs    []clubOut     `json:"clubs,omitempty"`
+	Compare  []compareRow  `json:"compare,omitempty"`
+	Shots    []shotOut     `json:"shots,omitempty"`
+	Sessions []sessionOut  `json:"sessions,omitempty"`
+	A        *sessionLabel `json:"a,omitempty"` // compare: the two sessions
+	B        *sessionLabel `json:"b,omitempty"`
+}
+
+type sessionLabel struct {
+	ID uuid.UUID `json:"id"`
+}
+
+// compareRow is one club in both sessions; a side is nil when the club
+// was not hit in that session.
+type compareRow struct {
+	Club string   `json:"club"`
+	Name string   `json:"name"`
+	A    *clubOut `json:"a"`
+	B    *clubOut `json:"b"`
+}
+
+// ViewOf turns a tool's result into a View, or nil when there is nothing
+// to draw (an error, a summary, an empty result).
+func ViewOf(tool, result string) *View {
+	switch tool {
+	case "list_sessions":
+		var r struct {
+			Sessions []sessionOut `json:"sessions"`
+		}
+		if json.Unmarshal([]byte(result), &r) != nil || len(r.Sessions) == 0 {
+			return nil
+		}
+		return &View{Kind: "sessions", Sessions: r.Sessions}
+	case "get_club_stats":
+		var r struct {
+			Clubs []clubOut `json:"clubs"`
+		}
+		if json.Unmarshal([]byte(result), &r) != nil || len(r.Clubs) == 0 {
+			return nil
+		}
+		return &View{Kind: "clubs", Clubs: r.Clubs}
+	case "compare_sessions":
+		type side struct {
+			SessionID uuid.UUID `json:"session_id"`
+			Clubs     []clubOut `json:"clubs"`
+		}
+		var r struct {
+			A side `json:"session_a"`
+			B side `json:"session_b"`
+		}
+		if json.Unmarshal([]byte(result), &r) != nil || len(r.A.Clubs)+len(r.B.Clubs) == 0 {
+			return nil
+		}
+		// Clubs in either session, in the order of the first one that has them.
+		rows := []compareRow{}
+		index := map[string]int{}
+		add := func(c clubOut, first bool) {
+			i, ok := index[c.Club]
+			if !ok {
+				i = len(rows)
+				index[c.Club] = i
+				rows = append(rows, compareRow{Club: c.Club, Name: c.Name})
+			}
+			if first {
+				rows[i].A = &c
+			} else {
+				rows[i].B = &c
+			}
+		}
+		for _, c := range r.A.Clubs {
+			add(c, true)
+		}
+		for _, c := range r.B.Clubs {
+			add(c, false)
+		}
+		return &View{Kind: "compare", Compare: rows, A: &sessionLabel{r.A.SessionID}, B: &sessionLabel{r.B.SessionID}}
+	case "get_shots":
+		var r struct {
+			Shots []shotOut `json:"shots"`
+		}
+		if json.Unmarshal([]byte(result), &r) != nil {
+			return nil
+		}
+		measured := r.Shots[:0]
+		for _, s := range r.Shots {
+			if s.CarryYd != nil {
+				measured = append(measured, s)
+			}
+		}
+		if len(measured) == 0 {
+			return nil
+		}
+		return &View{Kind: "shots", Shots: measured}
+	}
+	return nil
+}

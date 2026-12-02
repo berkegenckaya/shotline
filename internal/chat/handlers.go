@@ -103,6 +103,7 @@ type visibleTool struct {
 	Name    string          `json:"name"`
 	Args    json.RawMessage `json:"args,omitempty"`
 	Summary string          `json:"summary,omitempty"`
+	View    *View           `json:"view,omitempty"`
 	Failed  bool            `json:"failed,omitempty"`
 }
 
@@ -135,7 +136,7 @@ func (h *Handler) history(w http.ResponseWriter, r *http.Request, athlete uuid.U
 		for _, c := range m.ToolCalls {
 			res := results[c.ID]
 			v.Tools = append(v.Tools, visibleTool{
-				Name: c.Name, Args: c.Args, Summary: Summarize(c.Name, res),
+				Name: c.Name, Args: c.Args, Summary: Summarize(c.Name, res), View: ViewOf(c.Name, res),
 				Failed: strings.HasPrefix(res, `{"error"`),
 			})
 		}

@@ -89,7 +89,9 @@ type Event struct {
 	Args json.RawMessage `json:"args,omitempty"`
 	// Summary is what a finished tool found, in a few words ("3 sessions").
 	Summary string `json:"summary,omitempty"`
-	Error   string `json:"error,omitempty"`
+	// View is what it found, for drawing (tool_end only).
+	View  *View  `json:"view,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 // Agent answers an athlete's questions with a Model and Tools.
@@ -192,7 +194,7 @@ func (a *Agent) runTools(ctx context.Context, athleteID uuid.UUID, calls []ToolC
 			if err != nil {
 				out, end.Error = a.toolFailure(ctx, c, err)
 			} else {
-				end.Summary = Summarize(c.Name, out)
+				end.Summary, end.View = Summarize(c.Name, out), ViewOf(c.Name, out)
 			}
 			results[i] = Message{Role: RoleTool, ToolCallID: c.ID, Text: out}
 			safeEmit(end)
