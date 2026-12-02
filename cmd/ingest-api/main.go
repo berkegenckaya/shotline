@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/berkegenckaya/shotline/internal/ingest"
 	"github.com/berkegenckaya/shotline/internal/platform/config"
 	"github.com/berkegenckaya/shotline/internal/platform/httpx"
 	"github.com/berkegenckaya/shotline/internal/platform/postgres"
@@ -47,6 +48,8 @@ func run() error {
 	mux.Handle("GET /readyz", httpx.Readiness(map[string]httpx.Check{
 		"postgres": db.Ping,
 	}))
+	ingest.NewHandler(ingest.NewService(db), log).Register(mux)
+	mux.HandleFunc("/", httpx.NotFound)
 
 	handler := httpx.Chain(mux,
 		httpx.WithRequestID,
