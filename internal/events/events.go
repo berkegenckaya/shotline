@@ -22,6 +22,10 @@ const (
 // Payload: {"session_id": ..., "shot_id": ...}.
 const ShotProcessedChannel = "shot_processed"
 
+// SessionSummaryChannel is signalled after a closed session's coaching
+// summary is stored (or skipped). Payload: {"session_id": ...}.
+const SessionSummaryChannel = "session_summary"
+
 // ShotRecorded is published once for every stored shot.
 type ShotRecorded struct {
 	EventID    uuid.UUID `json:"event_id"`

@@ -1,8 +1,9 @@
 // Command processor relays outbox events to Pub/Sub and consumes them.
 //
-// It runs three things side by side in one process:
+// It runs four things side by side in one process:
 //   - the outbox relay (Postgres -> Pub/Sub)
 //   - the shots consumer (Pub/Sub -> flight metrics)
+//   - the sessions consumer (closed session -> coaching summary)
 //   - a small HTTP server for health checks (Cloud Run requires a port)
 //
 // The relay lives here rather than in ingest-api because Cloud Run throttles
@@ -11,8 +12,10 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -20,8 +23,10 @@ import (
 	"syscall"
 
 	"cloud.google.com/go/pubsub/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/berkegenckaya/shotline/internal/coach"
 	"github.com/berkegenckaya/shotline/internal/events"
 	"github.com/berkegenckaya/shotline/internal/outbox"
 	"github.com/berkegenckaya/shotline/internal/platform/config"
@@ -32,7 +37,10 @@ import (
 	"github.com/berkegenckaya/shotline/internal/processor"
 )
 
-const shotsSubscription = "processor.shots"
+const (
+	shotsSubscription    = "processor.shots"
+	sessionsSubscription = "processor.sessions"
+)
 
 func main() {
 	if err := run(); err != nil {
@@ -75,10 +83,18 @@ func run() error {
 	if os.Getenv("PUBSUB_EMULATOR_HOST") != "" {
 		if err := ps.EnsureTopology(ctx, client,
 			[]string{events.TopicShotRecorded, events.TopicSessionClosed},
-			[]ps.Subscription{{ID: shotsSubscription, Topic: events.TopicShotRecorded}},
+			[]ps.Subscription{
+				{ID: shotsSubscription, Topic: events.TopicShotRecorded},
+				{ID: sessionsSubscription, Topic: events.TopicSessionClosed},
+			},
 		); err != nil {
 			return err
 		}
+	}
+
+	coachImpl, err := newCoach(log)
+	if err != nil {
+		return err
 	}
 
 	publisher := ps.NewPublisher(client)
@@ -102,7 +118,37 @@ func run() error {
 			ps.ConsumeOptions{MaxOutstanding: maxOutstanding}, shots.Handle, log)
 	})
 	g.Go(func() error {
+		// Few at a time: each message is a model call of several seconds.
+		sessions := processor.NewSessions(pool, coachImpl, log)
+		return ps.Consume(gctx, client, sessionsSubscription,
+			ps.ConsumeOptions{MaxOutstanding: 4}, sessions.Handle, log)
+	})
+	g.Go(func() error {
 		return httpx.Serve(gctx, srv, cfg.ShutdownTimeout, log)
 	})
 	return g.Wait()
+}
+
+// newCoach picks the coach from COACH: "claude" or "fake". Unset, it is
+// "claude" when ANTHROPIC_API_KEY is set and "fake" otherwise, so the
+// project runs locally without a key. COACH_MODEL overrides the model.
+func newCoach(log *slog.Logger) (coach.Coach, error) {
+	kind := os.Getenv("COACH")
+	if kind == "" {
+		kind = "fake"
+		if os.Getenv("ANTHROPIC_API_KEY") != "" {
+			kind = "claude"
+		}
+	}
+	switch kind {
+	case "claude":
+		// The client reads ANTHROPIC_API_KEY, or a stored profile.
+		log.Info("coach", "kind", kind, "model", cmp.Or(os.Getenv("COACH_MODEL"), coach.DefaultModel))
+		return coach.NewClaude(anthropic.NewClient(), os.Getenv("COACH_MODEL")), nil
+	case "fake":
+		log.Warn("coach: using the fake coach; set ANTHROPIC_API_KEY or COACH=claude for real summaries")
+		return coach.Fake{}, nil
+	default:
+		return nil, fmt.Errorf("COACH: unknown coach %q (want claude or fake)", kind)
+	}
 }
