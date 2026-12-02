@@ -60,3 +60,20 @@ jobs:
         run: |
           go mod tidy
           git diff --exit-code go.mod go.sum
+
+  terraform:
+    # The GCP deployment is not applied from CI (the demo runs elsewhere),
+    # so this is what keeps it from rotting: formatted, and valid against
+    # the provider version pinned in the lock file.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy/terraform
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.16.4" # same as local
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate

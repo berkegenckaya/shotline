@@ -23,10 +23,16 @@ then moves to the next. The client library holds each message for up to
 10 ms hoping to batch it with others, and nothing else is coming, since
 the relay is waiting. One message per ~10 ms is ~100/s.
 
-**Planned fix:** publish every row of a batch before waiting on any
-result. Order is kept, since the client keeps publish order per ordering
-key, and a failure still holds back later rows of its key. Throughput
-then scales with the batch size, not with the round trip.
+**Decision: not fixed now.** A golfer hits about one ball every 20 to 30
+seconds, so a full range of 50 bays sends 2 to 3 shots a second; the
+test's bays fire every few hundred milliseconds on purpose, to find the
+limit. The relay's ~100 a second leaves 30 to 40 times headroom, which
+is reached at around 2,000 bays at once. Before that, more relay
+instances already add throughput, since batches are claimed with
+`FOR UPDATE SKIP LOCKED`.
 
-The fix is planned, not done. Run `make load` again after it, and compare
-the backlog with this table.
+**The fix, when it is needed:** publish every row of a batch before
+waiting on any result. Order is kept, since the client keeps publish
+order per ordering key, and a failure still holds back later rows of its
+key. Throughput then scales with the batch size, not with the round
+trip. Run `make load` again after it and compare with the table above.

@@ -5,6 +5,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -33,9 +34,12 @@ type Config struct {
 // serviceName is used in logs and traces (e.g. "ingest-api").
 func Load(serviceName string) (Config, error) {
 	cfg := Config{
-		ServiceName:  serviceName,
-		HTTPAddr:     ":" + getenv("PORT", "8080"), // Cloud Run injects PORT.
-		DatabaseURL:  os.Getenv("DATABASE_URL"),
+		ServiceName: serviceName,
+		HTTPAddr:    ":" + getenv("PORT", "8080"), // Cloud Run injects PORT.
+		// LISTEN/NOTIFY (the live hub) needs a direct connection, which a
+		// transaction-mode pooler cannot give. Hosts that put a pooler in
+		// DATABASE_URL (Neon through Vercel) also set DATABASE_URL_UNPOOLED.
+		DatabaseURL:  cmp.Or(os.Getenv("DATABASE_URL_UNPOOLED"), os.Getenv("DATABASE_URL")),
 		GCPProjectID: getenv("GCP_PROJECT_ID", "shotline-local"),
 
 		LiveTokenSecret: os.Getenv("LIVE_TOKEN_SECRET"),

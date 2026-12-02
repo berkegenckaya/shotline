@@ -1,4 +1,5 @@
-// Command processor relays outbox events to Pub/Sub and consumes them.
+// Command processor relays outbox events to the message broker (Pub/Sub,
+// or Vercel Queues for the hosted demo: see BROKER) and consumes them.
 //
 // It runs four things side by side in one process:
 //   - the outbox relay (Postgres -> Pub/Sub)
@@ -29,12 +30,14 @@ import (
 
 	"github.com/berkegenckaya/shotline/internal/coach"
 	"github.com/berkegenckaya/shotline/internal/events"
+	"github.com/berkegenckaya/shotline/internal/messaging"
 	"github.com/berkegenckaya/shotline/internal/outbox"
 	"github.com/berkegenckaya/shotline/internal/platform/config"
 	"github.com/berkegenckaya/shotline/internal/platform/httpx"
 	"github.com/berkegenckaya/shotline/internal/platform/postgres"
 	ps "github.com/berkegenckaya/shotline/internal/platform/pubsub"
 	"github.com/berkegenckaya/shotline/internal/platform/telemetry"
+	"github.com/berkegenckaya/shotline/internal/platform/vqueue"
 	"github.com/berkegenckaya/shotline/internal/processor"
 )
 
@@ -87,33 +90,16 @@ func run() error {
 	}
 	defer pool.Close()
 
-	client, err := pubsub.NewClient(ctx, cfg.GCPProjectID)
+	brk, err := newBroker(ctx, cfg.GCPProjectID, log)
 	if err != nil {
-		return fmt.Errorf("pubsub client: %w", err)
+		return err
 	}
-	defer func() { _ = client.Close() }()
-
-	// Locally (emulator) create topics/subscriptions on start; in GCP,
-	// Terraform owns them and the service account cannot create them.
-	if os.Getenv("PUBSUB_EMULATOR_HOST") != "" {
-		if err := ps.EnsureTopology(ctx, client,
-			[]string{events.TopicShotRecorded, events.TopicSessionClosed},
-			[]ps.Subscription{
-				{ID: shotsSubscription, Topic: events.TopicShotRecorded},
-				{ID: sessionsSubscription, Topic: events.TopicSessionClosed},
-			},
-		); err != nil {
-			return err
-		}
-	}
+	defer brk.close()
 
 	coachImpl, err := newCoach(log)
 	if err != nil {
 		return err
 	}
-
-	publisher := ps.NewPublisher(client)
-	defer publisher.Stop()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", httpx.Liveness)
@@ -125,23 +111,82 @@ func run() error {
 	// first error once all of them have finished.
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
-		return outbox.New(pool, publisher, log).Run(gctx)
+		return outbox.New(pool, brk.publisher, log).Run(gctx)
 	})
 	g.Go(func() error {
 		shots := processor.NewShots(pool, log)
-		return ps.Consume(gctx, client, shotsSubscription,
-			ps.ConsumeOptions{MaxOutstanding: maxOutstanding, DeadLetter: publisher}, shots.Handle, log)
+		return brk.consume(gctx, events.TopicShotRecorded, shotsSubscription, maxOutstanding, shots.Handle)
 	})
 	g.Go(func() error {
 		// Few at a time: each message is a model call of several seconds.
 		sessions := processor.NewSessions(pool, coachImpl, log)
-		return ps.Consume(gctx, client, sessionsSubscription,
-			ps.ConsumeOptions{MaxOutstanding: 4, DeadLetter: publisher}, sessions.Handle, log)
+		return brk.consume(gctx, events.TopicSessionClosed, sessionsSubscription, 4, sessions.Handle)
 	})
 	g.Go(func() error {
 		return httpx.Serve(gctx, srv, cfg.ShutdownTimeout, log)
 	})
 	return g.Wait()
+}
+
+// broker is what the processor needs from a message broker: a publisher
+// for the outbox relay and a way to consume a topic as a named consumer.
+type broker struct {
+	publisher outbox.Publisher
+	consume   func(ctx context.Context, topic, consumer string, maxOutstanding int, h messaging.Handler) error
+	close     func()
+}
+
+// newBroker picks the broker from BROKER: "pubsub" (the default; the
+// emulator locally, GCP Pub/Sub in production) or "vercel" (Vercel Queues,
+// used by the free hosted demo; region from VQS_REGION, default fra1).
+func newBroker(ctx context.Context, projectID string, log *slog.Logger) (broker, error) {
+	switch kind := cmp.Or(os.Getenv("BROKER"), "pubsub"); kind {
+	case "pubsub":
+		client, err := pubsub.NewClient(ctx, projectID)
+		if err != nil {
+			return broker{}, fmt.Errorf("pubsub client: %w", err)
+		}
+		// Locally (emulator) create topics/subscriptions on start; in GCP,
+		// Terraform owns them and the service account cannot create them.
+		if os.Getenv("PUBSUB_EMULATOR_HOST") != "" {
+			if err := ps.EnsureTopology(ctx, client,
+				[]string{events.TopicShotRecorded, events.TopicSessionClosed},
+				[]ps.Subscription{
+					{ID: shotsSubscription, Topic: events.TopicShotRecorded},
+					{ID: sessionsSubscription, Topic: events.TopicSessionClosed},
+				},
+			); err != nil {
+				_ = client.Close()
+				return broker{}, err
+			}
+		}
+		pub := ps.NewPublisher(client)
+		return broker{
+			publisher: pub,
+			// On Pub/Sub the consumer is a subscription, which Terraform
+			// (or EnsureTopology) has already tied to its topic.
+			consume: func(ctx context.Context, _, consumer string, maxOutstanding int, h messaging.Handler) error {
+				return ps.Consume(ctx, client, consumer,
+					ps.ConsumeOptions{MaxOutstanding: maxOutstanding, DeadLetter: pub}, h, log)
+			},
+			close: func() { pub.Stop(); _ = client.Close() },
+		}, nil
+	case "vercel":
+		region := cmp.Or(os.Getenv("VQS_REGION"), "fra1")
+		client := vqueue.New(region)
+		log.Info("broker", "kind", kind, "region", region)
+		return broker{
+			publisher: client,
+			// On Vercel Queues the consumer is a consumer group of the topic.
+			consume: func(ctx context.Context, topic, consumer string, maxOutstanding int, h messaging.Handler) error {
+				return vqueue.Consume(ctx, client, topic, consumer,
+					vqueue.ConsumeOptions{MaxOutstanding: maxOutstanding}, h, log)
+			},
+			close: func() {},
+		}, nil
+	default:
+		return broker{}, fmt.Errorf("BROKER: unknown broker %q (want pubsub or vercel)", kind)
+	}
 }
 
 // newCoach picks the coach from COACH: "openai" or "fake". Unset, it is

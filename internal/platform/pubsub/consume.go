@@ -12,6 +12,8 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/berkegenckaya/shotline/internal/messaging"
 )
 
 // tracer is looked up on each use rather than kept in a variable: a
@@ -21,16 +23,14 @@ func tracer() trace.Tracer {
 	return otel.Tracer("github.com/berkegenckaya/shotline/internal/platform/pubsub")
 }
 
-// Handler processes one message payload. Returning nil acks the message;
-// returning an error nacks it so Pub/Sub redelivers it with backoff, and
-// after MaxDeliveryAttempts moves it to the dead-letter topic. An error
-// wrapping ErrPermanent skips the retries (see ConsumeOptions.DeadLetter).
-type Handler func(ctx context.Context, data []byte) error
+// Handler and ErrPermanent are defined in package messaging, shared by
+// every broker adapter. On Pub/Sub, an error nacks the message so it is
+// redelivered with backoff, and after MaxDeliveryAttempts Pub/Sub itself
+// moves it to the dead-letter topic.
+type Handler = messaging.Handler
 
-// ErrPermanent marks a failure no retry can fix: a payload that does not
-// decode, input the domain rejects, a model that refuses. Retrying such a
-// message only delays it and spends money on the way to the same result.
-var ErrPermanent = errors.New("permanent failure")
+// ErrPermanent is messaging.ErrPermanent (see ConsumeOptions.DeadLetter).
+var ErrPermanent = messaging.ErrPermanent
 
 // Attributes set on a message this package dead-letters itself. They are
 // the names Pub/Sub uses when it dead-letters a message, so replay and
@@ -39,7 +39,7 @@ const (
 	attrSourceSubscription = "CloudPubSubDeadLetterSourceSubscription"
 	attrDeliveryCount      = "CloudPubSubDeadLetterSourceDeliveryCount"
 	// AttrError holds why a message was dead-lettered early.
-	AttrError = "shotline_error"
+	AttrError = messaging.AttrError
 )
 
 // ConsumeOptions bound how much work one instance takes on at once.

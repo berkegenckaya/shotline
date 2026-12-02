@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shotline: launch monitor shot-data backend</title>
+<style>
+  :root {
+    /* The same driving-range palette as the watch page. */
+    --night: #0e2417; --turf: #1c4d2c; --sign: #f7f9f4; --ink: #13311f; --ink-soft: #5b7363;
+    --on-turf: #d9e7dc; --on-turf-soft: #8fae98; --live: #7fdc8c;
+    --display: "DIN Condensed", "DIN Alternate", "Bahnschrift Condensed", "Bahnschrift", "Arial Narrow", sans-serif;
+    --text: "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--night); color: var(--on-turf); font: 16px/1.55 var(--text); }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 64px; }
+  .wordmark { font-weight: 800; font-size: 22px; letter-spacing: -.03em; color: var(--sign); }
+  h1 { font-family: var(--display); font-size: clamp(38px, 7vw, 60px); line-height: 1; margin: 28px 0 14px; color: var(--sign); letter-spacing: .01em; }
+  .lede { font-size: 18px; color: var(--on-turf); max-width: 60ch; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 30px 0 44px; }
+  .btn { display: inline-block; padding: 12px 20px; border-radius: 999px; font-weight: 700; text-decoration: none; }
+  .btn.primary { background: var(--sign); color: var(--ink); }
+  .btn.ghost { color: var(--sign); box-shadow: 0 0 0 1px rgba(247,249,244,.35) inset; }
+  .btn:focus-visible { outline: 2px solid var(--live); outline-offset: 3px; }
+  .board { background: var(--sign); color: var(--ink); border-radius: 10px; padding: 22px 24px; margin-bottom: 18px; }
+  .board h2 { margin: 0 0 10px; font-size: 15px; }
+  .board ul { margin: 0; padding-left: 18px; }
+  .board li { margin: 4px 0; }
+  .board p { margin: 0; color: var(--ink-soft); }
+  code { font-size: .92em; }
+  footer { margin-top: 36px; color: var(--on-turf-soft); font-size: 14px; }
+  footer a { color: var(--on-turf); }
+</style>
+</head>
+<body>
+<main>
+  <div class="wordmark">shotline</div>
+  <h1>Golf shot data, from the bay to the coach</h1>
+  <p class="lede">A Go backend for launch monitors: it ingests shots, computes ball flight,
+    streams sessions live, and lets an AI coach answer questions about a player's own data.</p>
+
+  <div class="actions">
+    <a class="btn primary" href="/demo">Open the demo session</a>
+    <a class="btn ghost" href="https://github.com/berkegenckaya/shotline">Code on GitHub</a>
+  </div>
+
+  <section class="board">
+    <h2>What you will see</h2>
+    <ul>
+      <li>Every shot of a practice session on a driving range, with carry, apex and spin per club.</li>
+      <li>The coach's summary of the session, written when it closed.</li>
+      <li>A chat with the coach: ask about this player's sessions and clubs, and it answers from the data.</li>
+    </ul>
+  </section>
+
+  <section class="board">
+    <h2>How it works</h2>
+    <ul>
+      <li>Shots are written with a transactional outbox, published to a message broker, and processed by idempotent consumers with retries and a dead-letter queue.</li>
+      <li>Ball flight is a numerical physics model; live updates reach the browser over Server-Sent Events.</li>
+      <li>The coach is an agent loop in Go with read-only, athlete-scoped tools and cost limits.</li>
+    </ul>
+  </section>
+
+  <section class="board">
+    <h2>About this deployment</h2>
+    <p>The code targets Google Cloud: Cloud Run, Pub/Sub, Cloud SQL. To keep this public demo free,
+      it runs on Vercel with Neon Postgres, and an adapter swaps Pub/Sub for Vercel Queues.
+      New shots are processed while the demo is active; recorded sessions are always available.</p>
+  </section>
+
+  <footer><a href="https://github.com/berkegenckaya/shotline">github.com/berkegenckaya/shotline</a></footer>
+</main>
+</body>
+</html>

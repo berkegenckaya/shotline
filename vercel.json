@@ -1,0 +1,25 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "go",
+  "regions": [
+    "fra1"
+  ],
+  "daemons": {
+    "processor": {
+      "root": "./",
+      "entrypoint": "Dockerfile",
+      "command": [
+        "/usr/local/bin/processor"
+      ],
+      "instances": {
+        "fra1": 1
+      },
+      "resources": {
+        "requests": {
+          "memory": "1Gi"
+        }
+      },
+      "terminationGracePeriodSeconds": 120
+    }
+  }
+}
