@@ -129,6 +129,66 @@ func (q *Queries) GetSessionForAthlete(ctx context.Context, arg GetSessionForAth
 	return i, err
 }
 
+const getSessionShot = `-- name: GetSessionShot :one
+SELECT
+    s.id, s.seq, s.club,
+    s.ball_speed_mps, s.club_speed_mps, s.launch_angle_deg, s.launch_direction_deg,
+    s.spin_rpm, s.spin_axis_deg, s.captured_at,
+    m.carry_m, m.total_m, m.apex_m, m.lateral_m, m.flight_time_s, m.smash_factor
+FROM shots s
+LEFT JOIN shot_metrics m ON m.shot_id = s.id
+WHERE s.id = $1 AND s.session_id = $2
+`
+
+type GetSessionShotParams struct {
+	ShotID    uuid.UUID `json:"shot_id"`
+	SessionID uuid.UUID `json:"session_id"`
+}
+
+type GetSessionShotRow struct {
+	ID                 uuid.UUID `json:"id"`
+	Seq                int32     `json:"seq"`
+	Club               string    `json:"club"`
+	BallSpeedMps       float64   `json:"ball_speed_mps"`
+	ClubSpeedMps       *float64  `json:"club_speed_mps"`
+	LaunchAngleDeg     float64   `json:"launch_angle_deg"`
+	LaunchDirectionDeg float64   `json:"launch_direction_deg"`
+	SpinRpm            float64   `json:"spin_rpm"`
+	SpinAxisDeg        float64   `json:"spin_axis_deg"`
+	CapturedAt         time.Time `json:"captured_at"`
+	CarryM             *float64  `json:"carry_m"`
+	TotalM             *float64  `json:"total_m"`
+	ApexM              *float64  `json:"apex_m"`
+	LateralM           *float64  `json:"lateral_m"`
+	FlightTimeS        *float64  `json:"flight_time_s"`
+	SmashFactor        *float64  `json:"smash_factor"`
+}
+
+// One shot with its metrics, for pushing to live views once processed.
+func (q *Queries) GetSessionShot(ctx context.Context, arg GetSessionShotParams) (GetSessionShotRow, error) {
+	row := q.db.QueryRow(ctx, getSessionShot, arg.ShotID, arg.SessionID)
+	var i GetSessionShotRow
+	err := row.Scan(
+		&i.ID,
+		&i.Seq,
+		&i.Club,
+		&i.BallSpeedMps,
+		&i.ClubSpeedMps,
+		&i.LaunchAngleDeg,
+		&i.LaunchDirectionDeg,
+		&i.SpinRpm,
+		&i.SpinAxisDeg,
+		&i.CapturedAt,
+		&i.CarryM,
+		&i.TotalM,
+		&i.ApexM,
+		&i.LateralM,
+		&i.FlightTimeS,
+		&i.SmashFactor,
+	)
+	return i, err
+}
+
 const listSessionShots = `-- name: ListSessionShots :many
 SELECT
     s.id, s.seq, s.club,

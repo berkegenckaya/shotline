@@ -75,23 +75,37 @@ type ShotPage struct {
 // ListShots returns up to limit shots of a session owned by athleteID, in
 // seq order, starting after cursor ("" for the first page).
 func (s *Service) ListShots(ctx context.Context, athleteID, sessionID uuid.UUID, cursor string, limit int) (ShotPage, error) {
+	if err := s.CheckSession(ctx, athleteID, sessionID); err != nil {
+		return ShotPage{}, err
+	}
+	return s.ListSessionShots(ctx, sessionID, cursor, limit)
+}
+
+// CheckSession returns ErrSessionNotFound unless sessionID exists and
+// belongs to athleteID.
+func (s *Service) CheckSession(ctx context.Context, athleteID, sessionID uuid.UUID) error {
+	_, err := db.New(s.pool).GetSessionForAthlete(ctx, db.GetSessionForAthleteParams{ID: sessionID, AthleteID: athleteID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrSessionNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("get session: %w", err)
+	}
+	return nil
+}
+
+// ListSessionShots is ListShots without the ownership check, for callers
+// that have authorized access to the session another way (a watch token).
+func (s *Service) ListSessionShots(ctx context.Context, sessionID uuid.UUID, cursor string, limit int) (ShotPage, error) {
 	afterSeq, err := decodeCursor(cursor)
 	if err != nil {
 		return ShotPage{}, err
 	}
 	limit = min(max(limit, 1), MaxPageSize)
 
-	q := db.New(s.pool)
-	if _, err := q.GetSessionForAthlete(ctx, db.GetSessionForAthleteParams{ID: sessionID, AthleteID: athleteID}); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ShotPage{}, ErrSessionNotFound
-		}
-		return ShotPage{}, fmt.Errorf("get session: %w", err)
-	}
-
 	// Ask for one extra row: if it comes back there is a next page, and we
 	// know it without a separate COUNT query.
-	rows, err := q.ListSessionShots(ctx, db.ListSessionShotsParams{
+	rows, err := db.New(s.pool).ListSessionShots(ctx, db.ListSessionShotsParams{
 		SessionID: sessionID,
 		AfterSeq:  afterSeq,
 		PageSize:  int32(limit + 1), //nolint:gosec // bounded by MaxPageSize above
@@ -109,6 +123,22 @@ func (s *Service) ListShots(ctx context.Context, athleteID, sessionID uuid.UUID,
 		page.Shots = append(page.Shots, shotFromRow(r))
 	}
 	return page, nil
+}
+
+// ErrShotNotFound is returned by SessionShot.
+var ErrShotNotFound = errors.New("shot not found")
+
+// SessionShot returns one shot of a session with its metrics.
+func (s *Service) SessionShot(ctx context.Context, sessionID, shotID uuid.UUID) (Shot, error) {
+	r, err := db.New(s.pool).GetSessionShot(ctx, db.GetSessionShotParams{ShotID: shotID, SessionID: sessionID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Shot{}, ErrShotNotFound
+	}
+	if err != nil {
+		return Shot{}, fmt.Errorf("get shot: %w", err)
+	}
+	// Same columns as a list row; converting lets both share shotFromRow.
+	return shotFromRow(db.ListSessionShotsRow(r)), nil
 }
 
 func shotFromRow(r db.ListSessionShotsRow) Shot {

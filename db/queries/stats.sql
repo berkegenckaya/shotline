@@ -19,6 +19,17 @@ WHERE s.session_id = @session_id AND s.seq > @after_seq
 ORDER BY s.seq
 LIMIT @page_size;
 
+-- name: GetSessionShot :one
+-- One shot with its metrics, for pushing to live views once processed.
+SELECT
+    s.id, s.seq, s.club,
+    s.ball_speed_mps, s.club_speed_mps, s.launch_angle_deg, s.launch_direction_deg,
+    s.spin_rpm, s.spin_axis_deg, s.captured_at,
+    m.carry_m, m.total_m, m.apex_m, m.lateral_m, m.flight_time_s, m.smash_factor
+FROM shots s
+LEFT JOIN shot_metrics m ON m.shot_id = s.id
+WHERE s.id = @shot_id AND s.session_id = @session_id;
+
 -- name: AthleteClubStats :many
 -- Per-club aggregates over processed shots (unprocessed ones have no
 -- metrics yet). Percentiles show the spread a plain average hides: a few

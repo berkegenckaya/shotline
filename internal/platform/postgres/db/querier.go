@@ -38,6 +38,8 @@ type Querier interface {
 	// Scoped to the caller's athlete: another athlete's session looks the same
 	// as a missing one, so ids cannot be probed.
 	GetSessionForAthlete(ctx context.Context, arg GetSessionForAthleteParams) (Session, error)
+	// One shot with its metrics, for pushing to live views once processed.
+	GetSessionShot(ctx context.Context, arg GetSessionShotParams) (GetSessionShotRow, error)
 	IncrementSessionShotCount(ctx context.Context, sessionID uuid.UUID) error
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
 	InsertShot(ctx context.Context, arg InsertShotParams) (Shot, error)
