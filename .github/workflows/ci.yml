@@ -77,3 +77,11 @@ jobs:
       - run: terraform fmt -check -recursive
       - run: terraform init -backend=false -input=false
       - run: terraform validate
+
+  openapi:
+    # Valid OpenAPI 3.1 under the rules in openapi/redocly.yaml. That it
+    # matches the routes is checked by a Go test in the test job.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: make openapi-lint
