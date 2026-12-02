@@ -51,6 +51,20 @@ func run() error {
 	}
 	log := telemetry.NewLogger(os.Stdout, cfg.ServiceName, cfg.LogLevel)
 
+	shutdownTracing, err := telemetry.SetupTracing(ctx, cfg.ServiceName)
+	if err != nil {
+		return fmt.Errorf("tracing: %w", err)
+	}
+	defer func() {
+		// ctx is already cancelled here; give the exporter its own deadline
+		// to flush the last spans.
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdownTracing(sctx); err != nil {
+			log.Warn("flushing traces failed", "err", err)
+		}
+	}()
+
 	db, err := postgres.Connect(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err

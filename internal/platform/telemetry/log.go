@@ -1,4 +1,4 @@
-// Package telemetry sets up logging (and later tracing and metrics).
+// Package telemetry sets up logging and tracing.
 package telemetry
 
 import (
