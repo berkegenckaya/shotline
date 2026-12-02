@@ -154,7 +154,7 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 				return 0, fmt.Errorf("mark failed: %w", mErr)
 			}
 			span.RecordError(err, trace.WithAttributes(attribute.Int64("outbox.id", row.ID)))
-			r.log.Warn("outbox publish failed", "outbox_id", row.ID, "topic", row.Topic, "err", err)
+			r.log.WarnContext(ctx, "outbox publish failed", "outbox_id", row.ID, "topic", row.Topic, "err", err)
 			continue
 		}
 		published = append(published, row.ID)
@@ -170,7 +170,7 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 	}
 	span.SetAttributes(attribute.Int("outbox.published", len(published)))
 	if len(published) > 0 {
-		r.log.Debug("outbox batch published", "count", len(published))
+		r.log.DebugContext(ctx, "outbox batch published", "count", len(published))
 	}
 	return len(rows), nil
 }

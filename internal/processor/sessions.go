@@ -76,7 +76,7 @@ func (s *Sessions) Handle(ctx context.Context, data []byte) error {
 		return err
 	}
 	if in.Shots() < coach.MinShots {
-		s.log.Info("session too short for coaching", "session_id", evt.SessionID, "shots", in.Shots())
+		s.log.InfoContext(ctx, "session too short for coaching", "session_id", evt.SessionID, "shots", in.Shots())
 		return s.save(ctx, evt, in, "skipped", nil)
 	}
 

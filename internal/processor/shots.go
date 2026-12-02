@@ -73,7 +73,7 @@ func (s *Shots) Handle(ctx context.Context, data []byte) error {
 		return fmt.Errorf("dedupe: %w", err)
 	}
 	if fresh == 0 {
-		s.log.Debug("duplicate event skipped", "event_id", evt.EventID)
+		s.log.DebugContext(ctx, "duplicate event skipped", "event_id", evt.EventID)
 		return nil
 	}
 

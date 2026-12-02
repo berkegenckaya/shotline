@@ -102,7 +102,7 @@ func Recover(log *slog.Logger) Middleware {
 					if err, ok := v.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 						panic(v) // deliberate abort; let net/http handle it
 					}
-					log.Error("panic in handler", "panic", v, "stack", string(debug.Stack()),
+					log.ErrorContext(r.Context(), "panic in handler", "panic", v, "stack", string(debug.Stack()),
 						"request_id", RequestID(r.Context()))
 					Error(w, r, http.StatusInternalServerError, "internal error")
 				}

@@ -84,7 +84,7 @@ func Consume(ctx context.Context, c *pubsub.Client, subscriptionID string, opts 
 			span.RecordError(err)
 			span.SetStatus(codes.Error, err.Error())
 			permanent := errors.Is(err, ErrPermanent)
-			log.Error("message handling failed",
+			log.ErrorContext(ctx, "message handling failed",
 				"subscription", subscriptionID, "message_id", m.ID,
 				"event_id", m.Attributes["event_id"], "attempt", attempt, "permanent", permanent, "err", err)
 			if permanent && opts.DeadLetter != nil {
@@ -93,7 +93,7 @@ func Consume(ctx context.Context, c *pubsub.Client, subscriptionID string, opts 
 					m.Ack()
 					return
 				}
-				log.Error("dead-lettering failed; leaving the message to retries",
+				log.ErrorContext(ctx, "dead-lettering failed; leaving the message to retries",
 					"subscription", subscriptionID, "message_id", m.ID, "err", dlErr)
 			}
 			m.Nack()
