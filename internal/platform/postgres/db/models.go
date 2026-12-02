@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Athlete struct {
@@ -37,15 +36,15 @@ type IdempotencyKey struct {
 }
 
 type Outbox struct {
-	ID          int64       `json:"id"`
-	Topic       string      `json:"topic"`
-	OrderingKey string      `json:"ordering_key"`
-	Payload     []byte      `json:"payload"`
-	Attributes  []byte      `json:"attributes"`
-	CreatedAt   time.Time   `json:"created_at"`
-	PublishedAt *time.Time  `json:"published_at"`
-	Attempts    int32       `json:"attempts"`
-	LastError   pgtype.Text `json:"last_error"`
+	ID          int64      `json:"id"`
+	Topic       string     `json:"topic"`
+	OrderingKey string     `json:"ordering_key"`
+	Payload     []byte     `json:"payload"`
+	Attributes  []byte     `json:"attributes"`
+	CreatedAt   time.Time  `json:"created_at"`
+	PublishedAt *time.Time `json:"published_at"`
+	Attempts    int32      `json:"attempts"`
+	LastError   *string    `json:"last_error"`
 }
 
 type ProcessedMessage struct {
@@ -64,12 +63,12 @@ type Session struct {
 }
 
 type SessionSummary struct {
-	SessionID     uuid.UUID   `json:"session_id"`
-	ShotCount     int32       `json:"shot_count"`
-	Coaching      []byte      `json:"coaching"`
-	CoachModel    pgtype.Text `json:"coach_model"`
-	PromptVersion pgtype.Text `json:"prompt_version"`
-	UpdatedAt     time.Time   `json:"updated_at"`
+	SessionID     uuid.UUID `json:"session_id"`
+	ShotCount     int32     `json:"shot_count"`
+	Coaching      []byte    `json:"coaching"`
+	CoachModel    *string   `json:"coach_model"`
+	PromptVersion *string   `json:"prompt_version"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 type Shot struct {

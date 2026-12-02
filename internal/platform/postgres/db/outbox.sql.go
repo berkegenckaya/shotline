@@ -7,7 +7,66 @@ package db
 
 import (
 	"context"
+	"time"
 )
+
+const claimOutboxBatch = `-- name: ClaimOutboxBatch :many
+SELECT id, topic, ordering_key, payload, attributes
+FROM outbox
+WHERE published_at IS NULL
+ORDER BY id
+LIMIT $1
+FOR UPDATE SKIP LOCKED
+`
+
+type ClaimOutboxBatchRow struct {
+	ID          int64  `json:"id"`
+	Topic       string `json:"topic"`
+	OrderingKey string `json:"ordering_key"`
+	Payload     []byte `json:"payload"`
+	Attributes  []byte `json:"attributes"`
+}
+
+// SKIP LOCKED lets several relay instances run at once: each claims a
+// different batch instead of blocking on (or double-publishing) the same rows.
+func (q *Queries) ClaimOutboxBatch(ctx context.Context, limit int32) ([]ClaimOutboxBatchRow, error) {
+	rows, err := q.db.Query(ctx, claimOutboxBatch, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimOutboxBatchRow{}
+	for rows.Next() {
+		var i ClaimOutboxBatchRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Topic,
+			&i.OrderingKey,
+			&i.Payload,
+			&i.Attributes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deletePublishedOutbox = `-- name: DeletePublishedOutbox :execrows
+DELETE FROM outbox
+WHERE published_at IS NOT NULL AND published_at < $1::timestamptz
+`
+
+func (q *Queries) DeletePublishedOutbox(ctx context.Context, before time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deletePublishedOutbox, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
 
 const insertOutbox = `-- name: InsertOutbox :exec
 INSERT INTO outbox (topic, ordering_key, payload, attributes)
@@ -28,5 +87,30 @@ func (q *Queries) InsertOutbox(ctx context.Context, arg InsertOutboxParams) erro
 		arg.Payload,
 		arg.Attributes,
 	)
+	return err
+}
+
+const markOutboxFailed = `-- name: MarkOutboxFailed :exec
+UPDATE outbox SET attempts = attempts + 1, last_error = $2
+WHERE id = $1
+`
+
+type MarkOutboxFailedParams struct {
+	ID        int64   `json:"id"`
+	LastError *string `json:"last_error"`
+}
+
+func (q *Queries) MarkOutboxFailed(ctx context.Context, arg MarkOutboxFailedParams) error {
+	_, err := q.db.Exec(ctx, markOutboxFailed, arg.ID, arg.LastError)
+	return err
+}
+
+const markOutboxPublished = `-- name: MarkOutboxPublished :exec
+UPDATE outbox SET published_at = now(), attempts = attempts + 1, last_error = NULL
+WHERE id = ANY($1::bigint[])
+`
+
+func (q *Queries) MarkOutboxPublished(ctx context.Context, ids []int64) error {
+	_, err := q.db.Exec(ctx, markOutboxPublished, ids)
 	return err
 }

@@ -6,6 +6,7 @@ package db
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -14,17 +15,30 @@ type Querier interface {
 	// Transaction-scoped advisory lock: concurrent requests with the same key
 	// queue up here instead of both executing. Released on commit/rollback.
 	AcquireIdempotencyLock(ctx context.Context, arg AcquireIdempotencyLockParams) error
+	// SKIP LOCKED lets several relay instances run at once: each claims a
+	// different batch instead of blocking on (or double-publishing) the same rows.
+	ClaimOutboxBatch(ctx context.Context, limit int32) ([]ClaimOutboxBatchRow, error)
 	CloseSession(ctx context.Context, id uuid.UUID) (Session, error)
 	CountShotsInSession(ctx context.Context, sessionID uuid.UUID) (int64, error)
 	CreateAthlete(ctx context.Context, arg CreateAthleteParams) (Athlete, error)
 	CreateDevice(ctx context.Context, arg CreateDeviceParams) (CreateDeviceRow, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
+	DeletePublishedOutbox(ctx context.Context, before time.Time) (int64, error)
 	GetActiveDeviceByKeyHash(ctx context.Context, apiKeyHash []byte) (GetActiveDeviceByKeyHashRow, error)
 	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (GetIdempotencyKeyRow, error)
+	IncrementSessionShotCount(ctx context.Context, sessionID uuid.UUID) error
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
 	InsertShot(ctx context.Context, arg InsertShotParams) (Shot, error)
+	InsertShotMetrics(ctx context.Context, arg InsertShotMetricsParams) error
 	// Row lock so a shot cannot be recorded while the same session is being closed.
 	LockSession(ctx context.Context, arg LockSessionParams) (Session, error)
+	// Returns 0 rows when this consumer already handled the event: the caller
+	// then skips the work. Runs in the same transaction as the work itself.
+	MarkMessageProcessed(ctx context.Context, arg MarkMessageProcessedParams) (int64, error)
+	MarkOutboxFailed(ctx context.Context, arg MarkOutboxFailedParams) error
+	MarkOutboxPublished(ctx context.Context, ids []int64) error
+	// Delivered to listeners only when the transaction commits.
+	Notify(ctx context.Context, arg NotifyParams) error
 	SaveIdempotencyKey(ctx context.Context, arg SaveIdempotencyKeyParams) error
 }
 
