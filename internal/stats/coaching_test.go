@@ -34,7 +34,7 @@ func TestCoaching(t *testing.T) {
 			Focus:     []coach.Drill{{Club: "dr", Issue: "Wide.", Drill: "Gate drill."}},
 		}
 		data, _ := json.Marshal(want)
-		model, version := "claude-opus-5-5", coach.PromptVersion
+		model, version := "test-model", coach.PromptVersion
 		if err := q.SaveSessionCoaching(ctx, db.SaveSessionCoachingParams{
 			SessionID: f.sessionID, ShotCount: 12, Status: "ready", Coaching: data,
 			CoachModel: &model, PromptVersion: &version,
