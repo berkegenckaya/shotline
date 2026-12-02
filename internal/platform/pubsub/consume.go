@@ -7,7 +7,14 @@ import (
 	"strconv"
 
 	"cloud.google.com/go/pubsub/v2"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
+
+var tracer = otel.Tracer("github.com/berkegenckaya/shotline/internal/platform/pubsub")
 
 // Handler processes one message payload. Returning nil acks the message;
 // returning an error nacks it so Pub/Sub redelivers it with backoff, and
@@ -54,7 +61,23 @@ func Consume(ctx context.Context, c *pubsub.Client, subscriptionID string, opts 
 		if m.DeliveryAttempt != nil {
 			attempt = *m.DeliveryAttempt
 		}
+		// Continue the trace of the request that wrote the event (its
+		// traceparent rode in the attributes); a message without one starts
+		// a new trace.
+		ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.MapCarrier(m.Attributes))
+		ctx, span := tracer.Start(ctx, "consume "+subscriptionID,
+			trace.WithSpanKind(trace.SpanKindConsumer),
+			trace.WithAttributes(
+				attribute.String("messaging.system", "gcp_pubsub"),
+				attribute.String("messaging.destination.subscription.name", subscriptionID),
+				attribute.String("messaging.message.id", m.ID),
+				attribute.Int("messaging.gcp_pubsub.message.delivery_attempt", attempt),
+			))
+		defer span.End()
+
 		if err := h(ctx, m.Data); err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
 			permanent := errors.Is(err, ErrPermanent)
 			log.Error("message handling failed",
 				"subscription", subscriptionID, "message_id", m.ID,

@@ -13,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 
 	"github.com/berkegenckaya/shotline/internal/auth"
 	"github.com/berkegenckaya/shotline/internal/events"
@@ -249,13 +251,21 @@ func enqueue(ctx context.Context, q *db.Queries, topic string, sessionID, eventI
 	if err != nil {
 		return fmt.Errorf("marshal event: %w", err)
 	}
-	attrs, _ := json.Marshal(map[string]string{"event_id": eventID.String(), "topic": topic})
+	attrs := map[string]string{"event_id": eventID.String(), "topic": topic}
+	// This request will have finished by the time the relay publishes the
+	// row, so the trace has to travel inside it: the traceparent becomes a
+	// message attribute, and the consumer continues the trace from it.
+	otel.GetTextMapPropagator().Inject(ctx, propagation.MapCarrier(attrs))
+	ab, err := json.Marshal(attrs)
+	if err != nil {
+		return fmt.Errorf("marshal attributes: %w", err)
+	}
 	return q.InsertOutbox(ctx, db.InsertOutboxParams{
 		Topic: topic,
 		// Events of one session keep their order in Pub/Sub.
 		OrderingKey: sessionID.String(),
 		Payload:     b,
-		Attributes:  attrs,
+		Attributes:  ab,
 	})
 }
 
