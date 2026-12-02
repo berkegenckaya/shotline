@@ -6,12 +6,19 @@ model, and streams the result to anyone watching the session live. An AI
 coach writes notes when a session ends and answers the golfer's questions
 through a tool-calling agent that reads only their own data.
 
+**Live demo: [shotline-alpha.vercel.app/demo](https://shotline-alpha.vercel.app/demo)**
+opens a 30-shot session with its coaching notes, and the coach chat runs
+on the real model (with a daily limit). How it is hosted, and why not on
+GCP, is [below](#where-it-runs).
+
 ![A live session: balls landing on the range as they are hit, the last shot and carry per club](docs/img/live-session.gif)
 
 *The live session page while a simulated launch monitor hits balls. Each
 shot travels device → API → outbox → Pub/Sub → flight model → Postgres
 NOTIFY → this page. Locally, a stored shot is processed in a median of
-about 160 ms (p95 about 250 ms, 134 shots).*
+about 160 ms (p95 about 250 ms, 134 shots). The live demo opens a session
+that was hit earlier, so its page fills at once; this recording is what
+watching looks like while the shots are still coming in.*
 
 ## The AI coach
 
@@ -99,7 +106,46 @@ ten at a time and stays put while you read an older page.*
 
 Two services: `ingest-api` (HTTP, read side and live streams) and
 `processor` (outbox relay and event consumers). They share PostgreSQL and
-talk through Pub/Sub, which runs as the official emulator locally.
+talk through Pub/Sub, which runs as the official emulator locally. On the
+hosted demo the same services use Vercel Queues instead ([below](#where-it-runs)).
+
+## Where it runs
+
+The code is written for GCP; the public demo runs on free tiers. Both are
+real deployments of the same binaries.
+
+| | Target: GCP | Public demo |
+|---|---|---|
+| API | Cloud Run, scales to zero | Vercel Go runtime |
+| Processor | Cloud Run, one always-on instance | Vercel daemon from the same Dockerfile |
+| Broker | Pub/Sub, ordered, dead-letter policy | Vercel Queues through [`internal/platform/vqueue`](internal/platform/vqueue/client.go) |
+| Postgres | Cloud SQL, through the connector socket | Neon, unpooled connection |
+| Secrets | Secret Manager | project environment variables |
+| Defined in | [Terraform](deploy/terraform), validated in CI, not applied | [`vercel.json`](vercel.json) |
+| Cost when idle | Cloud SQL and the processor bill every month | nothing |
+
+**Why not GCP for the demo.** A demo is looked at in bursts and should
+stay up for months for free. On GCP the floor is never zero: Cloud SQL
+runs all the time, and the processor has to, because it polls the outbox
+and holds streaming pulls open. So the deployment the code targets is
+written as Terraform and checked in CI, one `terraform apply` away, and
+the demo runs where idle costs nothing. The full reasoning is in
+[ADR 0017](docs/adr/0017-host-the-public-demo-on-vercel-and-neon.md).
+
+**What the swap cost.** One adapter and one switch (`BROKER=pubsub|vercel`
+in the processor). The relay and the consumers depend on two small
+interfaces, so they did not change. Vercel Queues has no ordering keys
+and no dead-letter policy: the consumers already tolerate out-of-order
+shots, and the adapter dead-letters on its own after five attempts, so
+the behaviour matches. The database needed one change: hosts like Neon
+put a pooler in `DATABASE_URL`, and LISTEN/NOTIFY needs a direct
+connection, so the services prefer `DATABASE_URL_UNPOOLED` when it is set.
+
+**Kept within free limits.** The processor's free hours last about half a
+month around the clock, so it runs only while the demo is being shown:
+`make demo-on`, `make demo-off`. While it is off the pages, stored
+sessions and chat still work, and new shots wait in the outbox until it
+starts again, which is what the outbox is for.
 
 ## Design decisions worth a look
 
@@ -200,8 +246,10 @@ cmd/
   processor/     outbox relay and event consumers
   shotctl/       operator CLI: migrate, create-device, replay-dlq
   simulator/     fake launch monitor for demos
+  server/        the API's entry point on the hosted demo (same code as ingest-api)
 internal/
   ingest/        sessions and shots, validation, idempotency
+  ingestapi/     the API's wiring, shared by cmd/ingest-api and cmd/server
   outbox/        relay from the outbox table to Pub/Sub
   processor/     shot-metrics consumer
   physics/       ball-flight model
@@ -211,8 +259,11 @@ internal/
   chat/          coach chat: agent loop, tools, history, HTTP
   auth/          device keys and signed tokens
   events/        message contracts between services
-  platform/      config, HTTP plumbing, Postgres, Pub/Sub, logging, tracing
+  messaging/     consumer contract and dead-letter rules both brokers share
+  demo/          landing page and the /demo link of the hosted demo
+  platform/      config, HTTP plumbing, Postgres, Pub/Sub, Vercel Queues, logging, tracing
 db/              migrations and sqlc queries
+deploy/terraform GCP deployment: Cloud Run, Cloud SQL, Pub/Sub, Secret Manager
 loadtest/        k6 load test
 ```
 
@@ -220,10 +271,10 @@ loadtest/        k6 load test
 
 Done: ingest, event pipeline with dead-lettering, flight model, read API,
 live streaming and the watch page, AI coaching summaries, coach chat,
-OpenTelemetry tracing, CI and a load test.
+OpenTelemetry tracing, CI, a load test, the hosted demo and Terraform for
+GCP.
 
-Next: Terraform and a deployment to Cloud Run with Cloud SQL, with
-metrics in Cloud Monitoring. The phases are in
+Next: an OpenAPI description of the API. The phases are in
 [docs/plan.md](docs/plan.md), and every significant decision has an
 [ADR](docs/adr/README.md).
 
