@@ -12,9 +12,9 @@ import (
 // PromptVersion is stored with every summary, so a summary can always be
 // traced back to the instructions that produced it. A change to the prompt
 // is a new file and a new version, never an edit to an old one.
-const PromptVersion = "v1"
+const PromptVersion = "v2"
 
-//go:embed prompts/v1.md
+//go:embed prompts/v2.md
 var systemPrompt string
 
 // SystemPrompt returns the instructions for PromptVersion.
