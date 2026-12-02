@@ -151,6 +151,15 @@
   .chat .delta.bad { color: #a8321f; background: rgba(224,71,47,.12); }
   .chat .delta.same { color: var(--ink-soft); background: var(--line-soft); }
 
+  .chat .head { flex-wrap: wrap; justify-content: flex-start; gap: 6px 10px; }
+  .chat .head .aside { margin-left: auto; }
+  .chat .new-chat { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line-soft); background: #fff;
+                    color: var(--ink); font: 600 12px var(--text); padding: 4px 10px; border-radius: 999px; cursor: pointer; }
+  .chat .new-chat[hidden] { display: none; }
+  .chat .new-chat svg { width: 13px; height: 13px; }
+  .chat .new-chat:hover:not(:disabled) { border-color: var(--green); color: var(--green); }
+  .chat .new-chat:disabled { opacity: .5; cursor: default; }
+
   /* ready-made questions for an empty conversation */
   .chat .suggest { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 12px; }
   .chat .suggest[hidden] { display: none; }
@@ -234,7 +243,11 @@
     </section>
 
     <section class="board chat" id="chat" hidden>
-      <div class="head"><h2>Ask the coach</h2><span class="aside">about all your sessions</span></div>
+      <div class="head"><h2>Ask the coach</h2>
+        <span class="aside">about all your sessions</span>
+        <button type="button" class="new-chat" id="chat-new" hidden title="Start a new conversation">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.5h-2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          New chat</button></div>
       <div class="msgs" id="chat-msgs" aria-live="polite"></div>
       <div class="suggest" id="chat-suggest" aria-label="Suggested questions" hidden></div>
       <form id="chat-form">
@@ -882,7 +895,7 @@ async function ask(question) {
   bubble.insertBefore(wait, text);
   const settle = () => { if (wait) { wait.remove(); wait = null; } };
   bubble.classList.add("streaming");
-  $("chat-send").disabled = true; $("chat-note").textContent = "";
+  setBusy(true); $("chat-note").textContent = "";
   try {
     const res = await chatFetch(`/v1/chat/conversations/${encodeURIComponent(conversation)}/messages`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: question }),
@@ -906,7 +919,10 @@ async function ask(question) {
           wait = thinking("Reading the numbers"); bubble.insertBefore(wait, text);
         }
       } else if (event === "done") { settle(); text.textContent = data.text; }
-      else if (event === "error") { settle(); bubble.classList.add("failed"); text.textContent = data.error; }
+      else if (event === "error") {
+        settle(); bubble.classList.add("failed"); text.textContent = data.error;
+        if (/conversation is full/.test(data.error)) $("chat-note").textContent = "This chat is full. Press New chat to start another.";
+      }
       $("chat-msgs").scrollTop = $("chat-msgs").scrollHeight;
     }
   } catch (e) {
@@ -916,7 +932,7 @@ async function ask(question) {
   } finally {
     settle();
     bubble.classList.remove("streaming");
-    $("chat-send").disabled = false;
+    setBusy(false);
   }
 }
 
@@ -925,7 +941,9 @@ async function ask(question) {
 function renderSuggestions() {
   const box = $("chat-suggest");
   if (!box) return;
-  if ($("chat-msgs").children.length || !chatToken) { box.hidden = true; return; }
+  const empty = !$("chat-msgs").children.length;
+  $("chat-new").hidden = empty; // nothing to reset yet
+  if (!empty || !chatToken) { box.hidden = true; return; }
   const counts = new Map();
   for (const s of shots.values()) counts.set(s.club, (counts.get(s.club) || 0) + 1);
   const top = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
@@ -943,6 +961,31 @@ function renderSuggestions() {
   box.hidden = false;
 }
 
+function setBusy(busy) {
+  $("chat-send").disabled = busy;
+  $("chat-new").disabled = busy;
+}
+
+// A new conversation: the old one stays stored (chat history is
+// append-only), the page just stops showing it and asks into a fresh one.
+async function newChat() {
+  setBusy(true);
+  try {
+    const c = await (await chatFetch("/v1/chat/conversations", { method: "POST" })).json();
+    conversation = c.id;
+    sessionStorage.setItem(chatKey + ".conversation", conversation);
+    $("chat-msgs").replaceChildren();
+    sessionDates.clear();
+    $("chat-note").textContent = "";
+    renderSuggestions();
+    $("chat-q").focus();
+  } catch (e) {
+    $("chat-note").textContent = e.status === 401 ? "This chat link has expired." : "Could not start a new chat; try again.";
+  } finally {
+    setBusy(false);
+  }
+}
+
 async function startChat() {
   if (!chatToken) return; // a plain watch link: no chat
   $("chat").hidden = false;
@@ -954,6 +997,7 @@ async function startChat() {
     return;
   }
   renderSuggestions();
+  $("chat-new").onclick = newChat;
   $("chat-form").onsubmit = ev => {
     ev.preventDefault();
     const q = $("chat-q").value.trim();
