@@ -18,3 +18,35 @@ LEFT JOIN shot_metrics m ON m.shot_id = s.id
 WHERE s.session_id = @session_id AND s.seq > @after_seq
 ORDER BY s.seq
 LIMIT @page_size;
+
+-- name: AthleteClubStats :many
+-- Per-club aggregates over processed shots (unprocessed ones have no
+-- metrics yet). Percentiles show the spread a plain average hides: a few
+-- topped shots drag the mean down while the median barely moves.
+-- lateral_stddev is the dispersion number coaches look at. It is undefined
+-- for a single shot, and smash_avg when no club speed was measured
+-- (smash_shots = 0): both come back as 0 here because sqlc cannot infer that
+-- an aggregate is nullable, and the service turns them into nulls.
+-- Longest clubs first, the order clubs sit in a bag.
+SELECT
+    s.club,
+    count(*)::integer                                              AS shots,
+    avg(m.carry_m)::float8                                         AS carry_avg,
+    percentile_cont(0.1) WITHIN GROUP (ORDER BY m.carry_m)::float8 AS carry_p10,
+    percentile_cont(0.5) WITHIN GROUP (ORDER BY m.carry_m)::float8 AS carry_p50,
+    percentile_cont(0.9) WITHIN GROUP (ORDER BY m.carry_m)::float8 AS carry_p90,
+    max(m.carry_m)::float8                                         AS carry_best,
+    avg(m.total_m)::float8                                         AS total_avg,
+    avg(m.apex_m)::float8                                          AS apex_avg,
+    avg(m.lateral_m)::float8                                       AS lateral_avg,
+    coalesce(stddev_samp(m.lateral_m), 0)::float8                  AS lateral_stddev,
+    avg(s.ball_speed_mps)::float8                                  AS ball_speed_avg,
+    max(s.ball_speed_mps)::float8                                  AS ball_speed_best,
+    count(m.smash_factor)::integer                                 AS smash_shots,
+    coalesce(avg(m.smash_factor), 0)::float8                       AS smash_avg
+FROM shots s
+JOIN shot_metrics m ON m.shot_id = s.id
+WHERE s.athlete_id = @athlete_id
+  AND (sqlc.narg(club)::text IS NULL OR s.club = sqlc.narg(club))
+GROUP BY s.club
+ORDER BY carry_avg DESC;

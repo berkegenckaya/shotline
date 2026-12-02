@@ -148,3 +148,75 @@ func decodeCursor(c string) (int32, error) {
 	}
 	return int32(n), nil
 }
+
+// ClubStats summarises an athlete's processed shots with one club.
+// Distances are metres and speeds m/s, like the rest of the API.
+type ClubStats struct {
+	Club  string `json:"club"`
+	Shots int32  `json:"shots"`
+	// Carry shows the spread as well as the average: p10..p90 is the
+	// window 8 of 10 shots land in, which is what club selection needs.
+	Carry      Distribution `json:"carry_m"`
+	TotalAvg   float64      `json:"total_avg_m"`
+	ApexAvg    float64      `json:"apex_avg_m"`
+	LateralAvg float64      `json:"lateral_avg_m"`
+	// LateralStddev is null with fewer than two shots: spread is undefined.
+	LateralStddev *float64     `json:"lateral_stddev_m"`
+	BallSpeed     SpeedSummary `json:"ball_speed_mps"`
+	// SmashAvg is null when no shot with this club had a club speed.
+	SmashAvg *float64 `json:"smash_avg"`
+}
+
+// Distribution is the shape of one metric across shots.
+type Distribution struct {
+	Avg  float64 `json:"avg"`
+	P10  float64 `json:"p10"`
+	P50  float64 `json:"p50"`
+	P90  float64 `json:"p90"`
+	Best float64 `json:"best"` // personal record
+}
+
+// SpeedSummary is the average and fastest of a speed.
+type SpeedSummary struct {
+	Avg  float64 `json:"avg"`
+	Best float64 `json:"best"`
+}
+
+// ClubStats returns per-club stats for athleteID, longest club first.
+// club filters to one club; "" means all clubs. Shots the processor has not
+// handled yet are not counted.
+func (s *Service) ClubStats(ctx context.Context, athleteID uuid.UUID, club string) ([]ClubStats, error) {
+	params := db.AthleteClubStatsParams{AthleteID: athleteID}
+	if club != "" {
+		params.Club = &club
+	}
+	rows, err := db.New(s.pool).AthleteClubStats(ctx, params)
+	if err != nil {
+		return nil, fmt.Errorf("club stats: %w", err)
+	}
+
+	out := make([]ClubStats, 0, len(rows))
+	for _, r := range rows {
+		cs := ClubStats{
+			Club:  r.Club,
+			Shots: r.Shots,
+			Carry: Distribution{
+				Avg: r.CarryAvg, P10: r.CarryP10, P50: r.CarryP50, P90: r.CarryP90, Best: r.CarryBest,
+			},
+			TotalAvg:   r.TotalAvg,
+			ApexAvg:    r.ApexAvg,
+			LateralAvg: r.LateralAvg,
+			BallSpeed:  SpeedSummary{Avg: r.BallSpeedAvg, Best: r.BallSpeedBest},
+		}
+		// The query returns 0 for undefined values (sqlc cannot type a
+		// nullable aggregate); the counts tell us which zeros are real.
+		if r.Shots > 1 {
+			cs.LateralStddev = &r.LateralStddev
+		}
+		if r.SmashShots > 0 {
+			cs.SmashAvg = &r.SmashAvg
+		}
+		out = append(out, cs)
+	}
+	return out, nil
+}

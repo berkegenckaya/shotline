@@ -15,6 +15,15 @@ type Querier interface {
 	// Transaction-scoped advisory lock: concurrent requests with the same key
 	// queue up here instead of both executing. Released on commit/rollback.
 	AcquireIdempotencyLock(ctx context.Context, arg AcquireIdempotencyLockParams) error
+	// Per-club aggregates over processed shots (unprocessed ones have no
+	// metrics yet). Percentiles show the spread a plain average hides: a few
+	// topped shots drag the mean down while the median barely moves.
+	// lateral_stddev is the dispersion number coaches look at. It is undefined
+	// for a single shot, and smash_avg when no club speed was measured
+	// (smash_shots = 0): both come back as 0 here because sqlc cannot infer that
+	// an aggregate is nullable, and the service turns them into nulls.
+	// Longest clubs first, the order clubs sit in a bag.
+	AthleteClubStats(ctx context.Context, arg AthleteClubStatsParams) ([]AthleteClubStatsRow, error)
 	// SKIP LOCKED lets several relay instances run at once: each claims a
 	// different batch instead of blocking on (or double-publishing) the same rows.
 	ClaimOutboxBatch(ctx context.Context, limit int32) ([]ClaimOutboxBatchRow, error)

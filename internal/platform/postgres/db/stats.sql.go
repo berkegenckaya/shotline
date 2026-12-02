@@ -12,6 +12,98 @@ import (
 	"github.com/google/uuid"
 )
 
+const athleteClubStats = `-- name: AthleteClubStats :many
+SELECT
+    s.club,
+    count(*)::integer                                              AS shots,
+    avg(m.carry_m)::float8                                         AS carry_avg,
+    percentile_cont(0.1) WITHIN GROUP (ORDER BY m.carry_m)::float8 AS carry_p10,
+    percentile_cont(0.5) WITHIN GROUP (ORDER BY m.carry_m)::float8 AS carry_p50,
+    percentile_cont(0.9) WITHIN GROUP (ORDER BY m.carry_m)::float8 AS carry_p90,
+    max(m.carry_m)::float8                                         AS carry_best,
+    avg(m.total_m)::float8                                         AS total_avg,
+    avg(m.apex_m)::float8                                          AS apex_avg,
+    avg(m.lateral_m)::float8                                       AS lateral_avg,
+    coalesce(stddev_samp(m.lateral_m), 0)::float8                  AS lateral_stddev,
+    avg(s.ball_speed_mps)::float8                                  AS ball_speed_avg,
+    max(s.ball_speed_mps)::float8                                  AS ball_speed_best,
+    count(m.smash_factor)::integer                                 AS smash_shots,
+    coalesce(avg(m.smash_factor), 0)::float8                       AS smash_avg
+FROM shots s
+JOIN shot_metrics m ON m.shot_id = s.id
+WHERE s.athlete_id = $1
+  AND ($2::text IS NULL OR s.club = $2)
+GROUP BY s.club
+ORDER BY carry_avg DESC
+`
+
+type AthleteClubStatsParams struct {
+	AthleteID uuid.UUID `json:"athlete_id"`
+	Club      *string   `json:"club"`
+}
+
+type AthleteClubStatsRow struct {
+	Club          string  `json:"club"`
+	Shots         int32   `json:"shots"`
+	CarryAvg      float64 `json:"carry_avg"`
+	CarryP10      float64 `json:"carry_p10"`
+	CarryP50      float64 `json:"carry_p50"`
+	CarryP90      float64 `json:"carry_p90"`
+	CarryBest     float64 `json:"carry_best"`
+	TotalAvg      float64 `json:"total_avg"`
+	ApexAvg       float64 `json:"apex_avg"`
+	LateralAvg    float64 `json:"lateral_avg"`
+	LateralStddev float64 `json:"lateral_stddev"`
+	BallSpeedAvg  float64 `json:"ball_speed_avg"`
+	BallSpeedBest float64 `json:"ball_speed_best"`
+	SmashShots    int32   `json:"smash_shots"`
+	SmashAvg      float64 `json:"smash_avg"`
+}
+
+// Per-club aggregates over processed shots (unprocessed ones have no
+// metrics yet). Percentiles show the spread a plain average hides: a few
+// topped shots drag the mean down while the median barely moves.
+// lateral_stddev is the dispersion number coaches look at. It is undefined
+// for a single shot, and smash_avg when no club speed was measured
+// (smash_shots = 0): both come back as 0 here because sqlc cannot infer that
+// an aggregate is nullable, and the service turns them into nulls.
+// Longest clubs first, the order clubs sit in a bag.
+func (q *Queries) AthleteClubStats(ctx context.Context, arg AthleteClubStatsParams) ([]AthleteClubStatsRow, error) {
+	rows, err := q.db.Query(ctx, athleteClubStats, arg.AthleteID, arg.Club)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AthleteClubStatsRow{}
+	for rows.Next() {
+		var i AthleteClubStatsRow
+		if err := rows.Scan(
+			&i.Club,
+			&i.Shots,
+			&i.CarryAvg,
+			&i.CarryP10,
+			&i.CarryP50,
+			&i.CarryP90,
+			&i.CarryBest,
+			&i.TotalAvg,
+			&i.ApexAvg,
+			&i.LateralAvg,
+			&i.LateralStddev,
+			&i.BallSpeedAvg,
+			&i.BallSpeedBest,
+			&i.SmashShots,
+			&i.SmashAvg,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getSessionForAthlete = `-- name: GetSessionForAthlete :one
 SELECT id, athlete_id, device_id, status, started_at, closed_at FROM sessions WHERE id = $1 AND athlete_id = $2
 `

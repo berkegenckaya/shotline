@@ -28,6 +28,7 @@ func NewHandler(svc *Service, log *slog.Logger) *Handler {
 func (h *Handler) Register(mux *http.ServeMux, finder auth.DeviceFinder) {
 	authed := auth.Middleware(finder)
 	mux.Handle("GET /v1/sessions/{id}/shots", authed(http.HandlerFunc(h.listShots)))
+	mux.Handle("GET /v1/athletes/{id}/stats", authed(http.HandlerFunc(h.clubStats)))
 }
 
 func (h *Handler) listShots(w http.ResponseWriter, r *http.Request) {
@@ -65,4 +66,27 @@ func (h *Handler) listShots(w http.ResponseWriter, r *http.Request) {
 	default:
 		httpx.WriteJSON(w, http.StatusOK, page)
 	}
+}
+
+func (h *Handler) clubStats(w http.ResponseWriter, r *http.Request) {
+	dev, ok := auth.FromContext(r.Context())
+	if !ok {
+		httpx.Error(w, r, http.StatusUnauthorized, "not authenticated")
+		return
+	}
+	// A device key belongs to one athlete; anyone else's id looks missing.
+	athleteID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil || athleteID != dev.AthleteID {
+		httpx.Error(w, r, http.StatusNotFound, "athlete not found")
+		return
+	}
+
+	clubs, err := h.svc.ClubStats(r.Context(), athleteID, r.URL.Query().Get("club"))
+	if err != nil {
+		h.log.ErrorContext(r.Context(), "club stats failed", "err", err,
+			"request_id", httpx.RequestID(r.Context()))
+		httpx.Error(w, r, http.StatusInternalServerError, "internal error")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"athlete_id": athleteID, "clubs": clubs})
 }
