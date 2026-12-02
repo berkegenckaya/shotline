@@ -26,10 +26,18 @@ type Querier interface {
 	DeletePublishedOutbox(ctx context.Context, before time.Time) (int64, error)
 	GetActiveDeviceByKeyHash(ctx context.Context, apiKeyHash []byte) (GetActiveDeviceByKeyHashRow, error)
 	GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyParams) (GetIdempotencyKeyRow, error)
+	// Scoped to the caller's athlete: another athlete's session looks the same
+	// as a missing one, so ids cannot be probed.
+	GetSessionForAthlete(ctx context.Context, arg GetSessionForAthleteParams) (Session, error)
 	IncrementSessionShotCount(ctx context.Context, sessionID uuid.UUID) error
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
 	InsertShot(ctx context.Context, arg InsertShotParams) (Shot, error)
 	InsertShotMetrics(ctx context.Context, arg InsertShotMetricsParams) error
+	// Keyset (cursor) pagination: "after seq N" instead of OFFSET, so a page
+	// costs the same no matter how deep it is and shots arriving meanwhile
+	// cannot shift rows between pages. Served by the (session_id, seq) unique index.
+	// Metrics are NULL until the processor has handled the shot.
+	ListSessionShots(ctx context.Context, arg ListSessionShotsParams) ([]ListSessionShotsRow, error)
 	// Row lock so a shot cannot be recorded while the same session is being closed.
 	LockSession(ctx context.Context, arg LockSessionParams) (Session, error)
 	// Returns 0 rows when this consumer already handled the event: the caller

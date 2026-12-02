@@ -14,6 +14,7 @@ import (
 	"github.com/berkegenckaya/shotline/internal/platform/httpx"
 	"github.com/berkegenckaya/shotline/internal/platform/postgres"
 	"github.com/berkegenckaya/shotline/internal/platform/telemetry"
+	"github.com/berkegenckaya/shotline/internal/stats"
 )
 
 func main() {
@@ -48,7 +49,9 @@ func run() error {
 	mux.Handle("GET /readyz", httpx.Readiness(map[string]httpx.Check{
 		"postgres": db.Ping,
 	}))
-	ingest.NewHandler(ingest.NewService(db), log).Register(mux)
+	ingestSvc := ingest.NewService(db)
+	ingest.NewHandler(ingestSvc, log).Register(mux)
+	stats.NewHandler(stats.NewService(db), log).Register(mux, ingestSvc)
 	mux.HandleFunc("/", httpx.NotFound)
 
 	handler := httpx.Chain(mux,
