@@ -4,7 +4,6 @@ package processor
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 
@@ -13,11 +12,13 @@ import (
 	"github.com/berkegenckaya/shotline/internal/events"
 	"github.com/berkegenckaya/shotline/internal/physics"
 	"github.com/berkegenckaya/shotline/internal/platform/postgres/db"
+	"github.com/berkegenckaya/shotline/internal/platform/pubsub"
 )
 
 // ErrPermanent marks a message that can never succeed (malformed payload,
-// impossible physics). Retrying is pointless; it goes to the dead-letter topic.
-var ErrPermanent = errors.New("permanent failure")
+// impossible physics). It is the consumer's own sentinel, so Consume sends
+// such a message to the dead-letter topic without retrying it.
+var ErrPermanent = pubsub.ErrPermanent
 
 // Shots computes flight metrics for every recorded shot.
 type Shots struct {

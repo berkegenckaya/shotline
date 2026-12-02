@@ -3,8 +3,10 @@ package pubsub_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -100,6 +102,69 @@ func TestPoisonMessageIsDeadLetteredAndReplayed(t *testing.T) {
 		t.Fatalf("replayed %d messages, want 1", n)
 	}
 
+	waitFor(t, ctx, "replayed message processed", func() bool { return successes.Load() == 1 })
+
+	stopConsume()
+	if err := <-done; err != nil {
+		t.Fatalf("consume returned %v", err)
+	}
+}
+
+func TestPermanentFailureIsDeadLetteredAtOnce(t *testing.T) {
+	c := startEmulator(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	if err := pubsub.EnsureTopology(ctx, c, []string{"sessions"},
+		[]pubsub.Subscription{{ID: "sessions.sub", Topic: "sessions"}}); err != nil {
+		t.Fatal(err)
+	}
+	pub := pubsub.NewPublisher(c)
+	defer pub.Stop()
+
+	var broken atomic.Bool
+	broken.Store(true)
+	var attempts, successes atomic.Int32
+	handler := func(_ context.Context, data []byte) error {
+		if broken.Load() {
+			attempts.Add(1)
+			return fmt.Errorf("%w: model refused", pubsub.ErrPermanent)
+		}
+		if string(data) == "session-closed" {
+			successes.Add(1)
+		}
+		return nil
+	}
+
+	consumeCtx, stopConsume := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() {
+		done <- pubsub.Consume(consumeCtx, c, "sessions.sub",
+			pubsub.ConsumeOptions{MaxOutstanding: 10, DeadLetter: pub},
+			handler, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+
+	if err := pub.Publish(ctx, "sessions", "session-1", []byte("session-closed"), map[string]string{"topic": "sessions"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, ctx, "first attempt", func() bool { return attempts.Load() == 1 })
+	// With retries the second delivery would come after the 1s minimum
+	// backoff; give it well over that to show it never comes.
+	time.Sleep(3 * time.Second)
+	if n := attempts.Load(); n != 1 {
+		t.Fatalf("handler ran %d times, want 1: a permanent failure must not be retried", n)
+	}
+
+	broken.Store(false) // "deploy the fix"
+	var out strings.Builder
+	n, err := pubsub.ReplayDeadLetters(ctx, c, pub, pubsub.ReplayOptions{Idle: 3 * time.Second}, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The replay log shows where it came from, as for Pub/Sub's own dead letters.
+	if n != 1 || !strings.Contains(out.String(), "sessions.sub") || !strings.Contains(out.String(), "1 deliveries") {
+		t.Fatalf("replayed %d messages; log:\n%s", n, out.String())
+	}
 	waitFor(t, ctx, "replayed message processed", func() bool { return successes.Load() == 1 })
 
 	stopConsume()

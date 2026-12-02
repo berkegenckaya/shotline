@@ -79,7 +79,8 @@ func ReplayDeadLetters(ctx context.Context, c *pubsub.Client, pub *Publisher, op
 
 		attrs := map[string]string{}
 		for k, v := range m.Attributes {
-			if !strings.HasPrefix(k, "CloudPubSubDeadLetter") {
+			// Drop what dead-lettering added, by Pub/Sub or by Consume.
+			if !strings.HasPrefix(k, "CloudPubSubDeadLetter") && k != AttrError {
 				attrs[k] = v
 			}
 		}

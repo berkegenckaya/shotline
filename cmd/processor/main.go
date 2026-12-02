@@ -115,13 +115,13 @@ func run() error {
 	g.Go(func() error {
 		shots := processor.NewShots(pool, log)
 		return ps.Consume(gctx, client, shotsSubscription,
-			ps.ConsumeOptions{MaxOutstanding: maxOutstanding}, shots.Handle, log)
+			ps.ConsumeOptions{MaxOutstanding: maxOutstanding, DeadLetter: publisher}, shots.Handle, log)
 	})
 	g.Go(func() error {
 		// Few at a time: each message is a model call of several seconds.
 		sessions := processor.NewSessions(pool, coachImpl, log)
 		return ps.Consume(gctx, client, sessionsSubscription,
-			ps.ConsumeOptions{MaxOutstanding: 4}, sessions.Handle, log)
+			ps.ConsumeOptions{MaxOutstanding: 4, DeadLetter: publisher}, sessions.Handle, log)
 	})
 	g.Go(func() error {
 		return httpx.Serve(gctx, srv, cfg.ShutdownTimeout, log)
