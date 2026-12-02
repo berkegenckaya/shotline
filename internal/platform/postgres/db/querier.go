@@ -61,6 +61,10 @@ type Querier interface {
 	InsertOutbox(ctx context.Context, arg InsertOutboxParams) error
 	InsertShot(ctx context.Context, arg InsertShotParams) (Shot, error)
 	InsertShotMetrics(ctx context.Context, arg InsertShotMetricsParams) error
+	// An athlete's sessions, newest first, with how many shots each has and
+	// which clubs were hit. Optionally limited to sessions started in
+	// [since, before).
+	ListAthleteSessions(ctx context.Context, arg ListAthleteSessionsParams) ([]ListAthleteSessionsRow, error)
 	ListChatMessages(ctx context.Context, conversationID uuid.UUID) ([]ChatMessage, error)
 	// Keyset (cursor) pagination: "after seq N" instead of OFFSET, so a page
 	// costs the same no matter how deep it is and shots arriving meanwhile

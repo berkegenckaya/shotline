@@ -7,6 +7,7 @@ package db
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -53,6 +54,73 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 		&i.ClosedAt,
 	)
 	return i, err
+}
+
+const listAthleteSessions = `-- name: ListAthleteSessions :many
+SELECT
+    se.id, se.status, se.started_at, se.closed_at,
+    count(sh.id)::integer                                    AS shots,
+    coalesce(array_agg(DISTINCT sh.club ORDER BY sh.club)
+             FILTER (WHERE sh.club IS NOT NULL), '{}')::text[] AS clubs
+FROM sessions se
+LEFT JOIN shots sh ON sh.session_id = se.id
+WHERE se.athlete_id = $1
+  AND ($2::timestamptz IS NULL OR se.started_at >= $2)
+  AND ($3::timestamptz IS NULL OR se.started_at < $3)
+GROUP BY se.id
+ORDER BY se.started_at DESC
+LIMIT $4
+`
+
+type ListAthleteSessionsParams struct {
+	AthleteID uuid.UUID  `json:"athlete_id"`
+	Since     *time.Time `json:"since"`
+	Before    *time.Time `json:"before"`
+	PageSize  int32      `json:"page_size"`
+}
+
+type ListAthleteSessionsRow struct {
+	ID        uuid.UUID  `json:"id"`
+	Status    string     `json:"status"`
+	StartedAt time.Time  `json:"started_at"`
+	ClosedAt  *time.Time `json:"closed_at"`
+	Shots     int32      `json:"shots"`
+	Clubs     []string   `json:"clubs"`
+}
+
+// An athlete's sessions, newest first, with how many shots each has and
+// which clubs were hit. Optionally limited to sessions started in
+// [since, before).
+func (q *Queries) ListAthleteSessions(ctx context.Context, arg ListAthleteSessionsParams) ([]ListAthleteSessionsRow, error) {
+	rows, err := q.db.Query(ctx, listAthleteSessions,
+		arg.AthleteID,
+		arg.Since,
+		arg.Before,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAthleteSessionsRow{}
+	for rows.Next() {
+		var i ListAthleteSessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Status,
+			&i.StartedAt,
+			&i.ClosedAt,
+			&i.Shots,
+			&i.Clubs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lockSession = `-- name: LockSession :one

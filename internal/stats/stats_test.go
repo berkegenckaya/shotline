@@ -356,3 +356,60 @@ func TestClubStats(t *testing.T) {
 		}
 	})
 }
+
+func TestListSessions(t *testing.T) {
+	pool, _ := pgtest.New(t)
+	ctx := context.Background()
+
+	f := newFixture(t, pool)
+	first := f.sessionID
+	f.addProcessed(1, "7i", 120, 0, nil)
+	f.addProcessed(2, "driver", 230, 0, nil)
+	f.addShots(3) // unprocessed still counts as a recorded shot
+	f.nextSession()
+	second := f.sessionID // no shots yet
+
+	t.Run("newest first, with shots and clubs", func(t *testing.T) {
+		got, err := f.svc.ListSessions(ctx, f.athleteID, stats.SessionFilter{Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 2 || got[0].ID != second || got[1].ID != first {
+			t.Fatalf("sessions = %+v, want second then first", got)
+		}
+		if got[0].Shots != 0 || len(got[0].Clubs) != 0 {
+			t.Errorf("empty session = %+v, want no shots or clubs", got[0])
+		}
+		if got[1].Shots != 3 || !slices.Equal(got[1].Clubs, []string{"7i", "driver"}) {
+			t.Errorf("first session = %+v, want 3 shots with 7i and driver", got[1])
+		}
+	})
+
+	t.Run("limit and time window", func(t *testing.T) {
+		got, err := f.svc.ListSessions(ctx, f.athleteID, stats.SessionFilter{Limit: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].ID != second {
+			t.Errorf("limit 1 = %+v, want only the newest", got)
+		}
+		got, err = f.svc.ListSessions(ctx, f.athleteID, stats.SessionFilter{Since: time.Now().Add(time.Hour), Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 0 {
+			t.Errorf("sessions from an hour ahead = %+v, want none", got)
+		}
+	})
+
+	t.Run("athletes only see their own sessions", func(t *testing.T) {
+		other := newFixture(t, pool)
+		got, err := other.svc.ListSessions(ctx, other.athleteID, stats.SessionFilter{Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].ID != other.sessionID {
+			t.Errorf("other athlete sees %+v, want only their own session", got)
+		}
+	})
+}

@@ -268,3 +268,44 @@ func (s *Service) ClubStats(ctx context.Context, athleteID uuid.UUID, f ClubFilt
 	}
 	return out, nil
 }
+
+// SessionInfo is one of an athlete's sessions at a glance.
+type SessionInfo struct {
+	ID        uuid.UUID  `json:"id"`
+	Status    string     `json:"status"` // "open" or "closed"
+	StartedAt time.Time  `json:"started_at"`
+	ClosedAt  *time.Time `json:"closed_at"`
+	Shots     int32      `json:"shots"` // recorded, processed or not
+	Clubs     []string   `json:"clubs"`
+}
+
+// SessionFilter narrows ListSessions to sessions started in [Since, Before);
+// a zero time leaves that end open. Limit is clamped to 1..MaxPageSize.
+type SessionFilter struct {
+	Since  time.Time
+	Before time.Time
+	Limit  int
+}
+
+// ListSessions returns athleteID's sessions, newest first.
+func (s *Service) ListSessions(ctx context.Context, athleteID uuid.UUID, f SessionFilter) ([]SessionInfo, error) {
+	params := db.ListAthleteSessionsParams{
+		AthleteID: athleteID,
+		PageSize:  int32(min(max(f.Limit, 1), MaxPageSize)), //nolint:gosec // clamped above
+	}
+	if !f.Since.IsZero() {
+		params.Since = &f.Since
+	}
+	if !f.Before.IsZero() {
+		params.Before = &f.Before
+	}
+	rows, err := db.New(s.pool).ListAthleteSessions(ctx, params)
+	if err != nil {
+		return nil, fmt.Errorf("list sessions: %w", err)
+	}
+	out := make([]SessionInfo, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SessionInfo(r))
+	}
+	return out, nil
+}
