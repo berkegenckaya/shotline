@@ -2,6 +2,7 @@ package chat_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -85,7 +86,15 @@ func newChatServer(t *testing.T, daily chat.DailyLimits, replies ...chat.Reply) 
 	return &chatServer{t: t, url: srv.URL, model: model, tokens: tokens}, me, stranger
 }
 
-func (s *chatServer) do(method, path, bearer, body string) *http.Response {
+// reply is a finished response. do reads and closes the body itself, so
+// no test can leak one; answers stream, but the server ends each stream.
+type reply struct {
+	StatusCode int
+	Header     http.Header
+	Body       []byte
+}
+
+func (s *chatServer) do(method, path, bearer, body string) reply {
 	s.t.Helper()
 	req, err := http.NewRequest(method, s.url+path, strings.NewReader(body))
 	if err != nil {
@@ -98,18 +107,21 @@ func (s *chatServer) do(method, path, bearer, body string) *http.Response {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	s.t.Cleanup(func() { resp.Body.Close() })
-	return resp
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return reply{StatusCode: resp.StatusCode, Header: resp.Header, Body: b}
 }
 
-func (s *chatServer) json(resp *http.Response, want int) map[string]any {
+func (s *chatServer) json(resp reply, want int) map[string]any {
 	s.t.Helper()
 	if resp.StatusCode != want {
-		b, _ := io.ReadAll(resp.Body)
-		s.t.Fatalf("status %d, want %d: %s", resp.StatusCode, want, b)
+		s.t.Fatalf("status %d, want %d: %s", resp.StatusCode, want, resp.Body)
 	}
 	var v map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&v); err != nil {
+	if err := json.Unmarshal(resp.Body, &v); err != nil {
 		s.t.Fatal(err)
 	}
 	return v
@@ -129,10 +141,9 @@ func (s *chatServer) ask(token, conv, text string) []sse {
 	b, _ := json.Marshal(map[string]string{"text": text})
 	resp := s.do("POST", "/v1/chat/conversations/"+conv+"/messages", token, string(b))
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" {
-		body, _ := io.ReadAll(resp.Body)
-		s.t.Fatalf("ask: status %d %q: %s", resp.StatusCode, resp.Header.Get("Content-Type"), body)
+		s.t.Fatalf("ask: status %d %q: %s", resp.StatusCode, resp.Header.Get("Content-Type"), resp.Body)
 	}
-	return readSSE(s.t, resp.Body)
+	return readSSE(s.t, bytes.NewReader(resp.Body))
 }
 
 func names(events []sse) string {

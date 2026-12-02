@@ -58,7 +58,7 @@ func (o *OpenAI) Step(ctx context.Context, req Request, onText func(string)) (Me
 	}
 
 	stream := o.client.Chat.Completions.NewStreaming(ctx, params)
-	defer stream.Close()
+	defer func() { _ = stream.Close() }()
 
 	var (
 		text    strings.Builder

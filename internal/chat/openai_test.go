@@ -35,9 +35,9 @@ func streamAPI(t *testing.T, body *map[string]any, chunks ...map[string]any) ope
 				c["choices"] = []any{}
 			}
 			b, _ := json.Marshal(c)
-			fmt.Fprintf(w, "data: %s\n\n", b)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
 		}
-		fmt.Fprint(w, "data: [DONE]\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
 	t.Cleanup(srv.Close)
 	return openai.NewClient(option.WithBaseURL(srv.URL), option.WithAPIKey("test"), option.WithMaxRetries(0))
