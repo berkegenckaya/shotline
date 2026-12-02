@@ -198,6 +198,13 @@ make demo DEMO_ARGS="-shots 60 -interval 1s -clubs pw,9i,7i,5i,3w,dr"
 
 ## API
 
+The full description is [`openapi/openapi.yaml`](openapi/openapi.yaml)
+(OpenAPI 3.1), also served by every deployment:
+[shotline-alpha.vercel.app/openapi.yaml](https://shotline-alpha.vercel.app/openapi.yaml).
+It is written by hand, and CI keeps it true: a test compares it with the
+routes the service mounts, in both directions, and Redocly lints it
+([ADR 0018](docs/adr/0018-hand-written-openapi-checked-against-the-routes.md)).
+
 | Method and path | Auth | |
 |---|---|---|
 | `POST /v1/sessions` | device key | Start a session |
@@ -214,6 +221,7 @@ make demo DEMO_ARGS="-shots 60 -interval 1s -clubs pw,9i,7i,5i,3w,dr"
 | `GET /v1/chat/conversations/{id}` | chat token | What was said so far |
 | `POST /v1/chat/conversations/{id}/messages` | chat token | Ask; the answer streams as Server-Sent Events |
 | `GET /healthz`, `GET /readyz` | none | Liveness and readiness |
+| `GET /openapi.yaml` | none | This API's OpenAPI description |
 
 Errors use RFC 9457 `application/problem+json`. Device keys are created
 with `go run ./cmd/shotctl create-device -athlete "Name"`; only their
@@ -262,6 +270,7 @@ internal/
   messaging/     consumer contract and dead-letter rules both brokers share
   demo/          landing page and the /demo link of the hosted demo
   platform/      config, HTTP plumbing, Postgres, Pub/Sub, Vercel Queues, logging, tracing
+openapi/         the OpenAPI description, embedded and served
 db/              migrations and sqlc queries
 deploy/terraform GCP deployment: Cloud Run, Cloud SQL, Pub/Sub, Secret Manager
 loadtest/        k6 load test
@@ -272,9 +281,9 @@ loadtest/        k6 load test
 Done: ingest, event pipeline with dead-lettering, flight model, read API,
 live streaming and the watch page, AI coaching summaries, coach chat,
 OpenTelemetry tracing, CI, a load test, the hosted demo and Terraform for
-GCP.
+GCP, and an OpenAPI description checked against the routes.
 
-Next: an OpenAPI description of the API. The phases are in
+The phases are in
 [docs/plan.md](docs/plan.md), and every significant decision has an
 [ADR](docs/adr/README.md).
 

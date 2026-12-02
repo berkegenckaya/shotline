@@ -45,8 +45,8 @@ done properly, with tests for its failure paths.
 | 5 | AI coaching summary | Summary when a session closes: asynchronous, strict structured output plus our own validation, versioned prompt, cost per call, shown live on the watch page, deterministic fake for tests ([ADR 0014](adr/0014-ai-coaching-summary-runs-asynchronously.md)) | Done |
 | 6 | Coach chat (agent) | Chat on the watch page; a tool-calling loop hosted in the service with read-only, athlete-scoped tools, step and cost limits, append-only history, streamed answers, scripted fake model for tests and an opt-in eval set ([ADR 0015](adr/0015-coach-chat-agent-loop-hosted-in-the-service.md)) | Done |
 | 7 | Observability and quality | OpenTelemetry traces carried across Pub/Sub, metrics, permanent errors sent straight to the dead-letter topic, CI (lint, race tests, build, AI review on pull requests), k6 load test with numbers in the README | Done |
-| 8 | Deployment | Container images, Terraform, Cloud Run and Cloud SQL, Secret Manager, budget alert; Kubernetes manifests checked in CI | Next |
-| 9 | Documentation | README, ADRs, AI workflow (done); OpenAPI spec and an architecture page (planned) | In progress |
+| 8 | Deployment | One image for every binary; a free hosted demo on Vercel and Neon with a Vercel Queues adapter ([ADR 0017](adr/0017-host-the-public-demo-on-vercel-and-neon.md)); Terraform for Cloud Run, Cloud SQL, Pub/Sub and Secret Manager, validated in CI but not applied | Done |
+| 9 | Documentation | README with the architecture diagram, ADRs, AI workflow; an OpenAPI description served by the API and checked against its routes ([ADR 0018](adr/0018-hand-written-openapi-checked-against-the-routes.md)) | Done |
 
 The minimum to show is phases 1 to 4 plus a basic deployment. Everything
 after that is added on top without changing the core.
