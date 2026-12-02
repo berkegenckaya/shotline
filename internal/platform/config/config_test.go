@@ -43,6 +43,15 @@ func TestLoad(t *testing.T) {
 			},
 		},
 		{
+			name: "unpooled url wins over the pooled one",
+			env:  map[string]string{"DATABASE_URL": "postgres://pooler", "DATABASE_URL_UNPOOLED": "postgres://direct"},
+			check: func(t *testing.T, c Config) {
+				if c.DatabaseURL != "postgres://direct" {
+					t.Errorf("DatabaseURL = %q, want the unpooled one", c.DatabaseURL)
+				}
+			},
+		},
+		{
 			name:    "missing database url",
 			env:     map[string]string{},
 			wantErr: "DATABASE_URL is required",
@@ -57,7 +66,7 @@ func TestLoad(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, k := range []string{"DATABASE_URL", "PORT", "LOG_LEVEL", "SHUTDOWN_TIMEOUT"} {
+			for _, k := range []string{"DATABASE_URL", "DATABASE_URL_UNPOOLED", "PORT", "LOG_LEVEL", "SHUTDOWN_TIMEOUT"} {
 				t.Setenv(k, "") // t.Setenv restores the old value after the test
 			}
 			for k, v := range tt.env {
