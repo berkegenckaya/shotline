@@ -15,7 +15,12 @@ about 160 ms (p95 about 250 ms, 134 shots).*
 
 ## The AI coach
 
-<!-- chat GIF goes here: suggested question → thinking → tool cards → data under the answer → New chat -->
+![Asking the coach to compare two sessions: it thinks, calls two tools shown as cards, answers in plain text, and a table drawn from the tool results shows the change per club](docs/img/coach-chat.gif)
+
+*A real answer from the model. A suggested question; the coach lists the
+golfer's sessions and compares the last two through its tools, shown as
+cards while they run; the table under the answer comes from the tool
+results, not from the model's text. "New chat" starts over.*
 
 Two AI features, built as backend engineering rather than a prompt behind
 an endpoint.
