@@ -12,6 +12,10 @@ import (
 	"github.com/openai/openai-go/v3/shared"
 )
 
+// DefaultModel is the model asked when none is configured: the cheapest
+// in its family, which is plenty for summarising one small table.
+const DefaultModel = "gpt-6-luna"
+
 // ErrRefused means the model declined the request. Retrying the same input
 // will not change that, so the caller should not retry.
 var ErrRefused = errors.New("model refused the request")
@@ -30,13 +34,14 @@ type OpenAI struct {
 	price  Price
 }
 
-// NewOpenAI returns a Coach that asks model through client. A zero price
-// means the cost of each call is logged as unknown.
-func NewOpenAI(client openai.Client, model string, price Price) (*OpenAI, error) {
+// NewOpenAI returns a Coach that asks model through client; an empty model
+// means DefaultModel. A zero price means the cost of each call is logged
+// as unknown.
+func NewOpenAI(client openai.Client, model string, price Price) *OpenAI {
 	if model == "" {
-		return nil, errors.New("openai coach: no model configured")
+		model = DefaultModel
 	}
-	return &OpenAI{client: client, model: model, price: price}, nil
+	return &OpenAI{client: client, model: model, price: price}
 }
 
 // Summarize implements Coach. It makes one request whose answer is held to

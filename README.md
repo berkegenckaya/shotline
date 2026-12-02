@@ -72,8 +72,8 @@ make demo            # terminal 3: fake launch monitor; prints a watch link
 ```
 
 Coaching notes appear when the demo closes its session. They come from a
-rule-based fake coach unless the processor has `OPENAI_API_KEY` and
-`COACH_MODEL` set (see `.env.example`).
+rule-based fake coach unless the processor has `OPENAI_API_KEY` set; the
+model defaults to `gpt-6-luna` (see `.env.example`).
 
 Open the printed link to watch the session. To change what gets hit:
 

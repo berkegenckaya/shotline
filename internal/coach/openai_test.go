@@ -66,15 +66,19 @@ func TestOpenAI(t *testing.T) {
 	in := input()
 	price := coach.Price{InputPerM: 2, OutputPerM: 8} // made-up test prices
 
-	t.Run("a model is required", func(t *testing.T) {
-		if _, err := coach.NewOpenAI(openai.NewClient(), "", price); err == nil {
-			t.Fatal("want an error without a model")
+	t.Run("an empty model means the default", func(t *testing.T) {
+		api := &fakeAPI{reply: completion("m", "stop", validJSON(t), "")}
+		if _, err := coach.NewOpenAI(api.client(t), "", price).Summarize(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+		if api.body["model"] != coach.DefaultModel {
+			t.Errorf("model = %v, want %s", api.body["model"], coach.DefaultModel)
 		}
 	})
 
 	t.Run("sends the prompt and the session's schema, strictly", func(t *testing.T) {
 		api := &fakeAPI{reply: completion("test-model-2026-01-01", "stop", validJSON(t), "")}
-		c, _ := coach.NewOpenAI(api.client(t), "test-model", price)
+		c := coach.NewOpenAI(api.client(t), "test-model", price)
 		res, err := c.Summarize(ctx, in)
 		if err != nil {
 			t.Fatal(err)
@@ -118,7 +122,7 @@ func TestOpenAI(t *testing.T) {
 
 	t.Run("without a price the cost is unknown, not zero", func(t *testing.T) {
 		api := &fakeAPI{reply: completion("m", "stop", validJSON(t), "")}
-		c, _ := coach.NewOpenAI(api.client(t), "m", coach.Price{})
+		c := coach.NewOpenAI(api.client(t), "m", coach.Price{})
 		res, err := c.Summarize(ctx, in)
 		if err != nil || res.Usage.PriceKnown || res.Usage.InputTokens != 1000 {
 			t.Fatalf("got %+v, %v", res.Usage, err)
@@ -144,7 +148,7 @@ func TestOpenAI(t *testing.T) {
 	for _, tt := range failures {
 		t.Run(tt.name, func(t *testing.T) {
 			api := &fakeAPI{reply: tt.reply}
-			c, _ := coach.NewOpenAI(api.client(t), "m", price)
+			c := coach.NewOpenAI(api.client(t), "m", price)
 			_, err := c.Summarize(ctx, in)
 			if err == nil {
 				t.Fatal("want an error")

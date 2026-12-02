@@ -12,6 +12,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -130,7 +131,7 @@ func run() error {
 
 // newCoach picks the coach from COACH: "openai" or "fake". Unset, it is
 // "openai" when OPENAI_API_KEY is set and "fake" otherwise, so the project
-// runs locally without a key. The OpenAI coach needs COACH_MODEL; prices
+// runs locally without a key. COACH_MODEL overrides coach.DefaultModel; prices
 // (USD per million tokens) come from COACH_PRICE_IN and COACH_PRICE_OUT.
 func newCoach(log *slog.Logger) (coach.Coach, error) {
 	kind := os.Getenv("COACH")
@@ -152,18 +153,15 @@ func newCoach(log *slog.Logger) (coach.Coach, error) {
 				*dst = f
 			}
 		}
-		model := os.Getenv("COACH_MODEL")
-		c, err := coach.NewOpenAI(openai.NewClient(), model, price) // reads OPENAI_API_KEY
-		if err != nil {
-			return nil, fmt.Errorf("COACH=openai: %w (set COACH_MODEL)", err)
-		}
+		model := cmp.Or(os.Getenv("COACH_MODEL"), coach.DefaultModel)
+		c := coach.NewOpenAI(openai.NewClient(), model, price) // reads OPENAI_API_KEY
 		if price == (coach.Price{}) {
 			log.Warn("coach: COACH_PRICE_IN/OUT not set; call costs will be logged as unknown")
 		}
 		log.Info("coach", "kind", kind, "model", model)
 		return c, nil
 	case "fake":
-		log.Warn("coach: using the fake coach; set OPENAI_API_KEY and COACH_MODEL for real summaries")
+		log.Warn("coach: using the fake coach; set OPENAI_API_KEY for real summaries")
 		return coach.Fake{}, nil
 	default:
 		return nil, fmt.Errorf("COACH: unknown coach %q (want openai or fake)", kind)

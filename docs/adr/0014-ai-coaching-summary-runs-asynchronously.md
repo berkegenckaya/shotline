@@ -14,7 +14,7 @@ Closing a session should produce a short coaching summary from a language model.
 - **Model output is untrusted input.** The request uses strict structured output with a schema built per session, so club fields can only name clubs that were hit. `Summary.Validate` then checks what a schema cannot express (lengths, counts, duplicates, the clubs again) for every coach alike. Invalid output is retried; a refusal is reported as permanent.
 - **No locks during the call.** The model is called outside any transaction; the summary and the consumer's dedupe row commit together.
 - **Traceable and costed.** The prompt is a versioned file (`internal/coach/prompts/v1.md`); the prompt version, the exact model snapshot that answered, tokens, cost and latency are stored with each summary and logged per call.
-- **Provider behind an interface.** `coach.Coach` has an OpenAI implementation and a deterministic fake used by tests and by anyone running the project without a key. The model and its prices are configuration (`COACH_MODEL`, `COACH_PRICE_IN/OUT`), never guessed in code; without prices a cost is logged as unknown rather than zero.
+- **Provider behind an interface.** `coach.Coach` has an OpenAI implementation and a deterministic fake used by tests and by anyone running the project without a key. The default model is `gpt-6-luna`, the cheapest in its family, which is enough to summarise one small table; `COACH_MODEL` overrides it. Prices are configuration (`COACH_PRICE_IN/OUT`), not code; without them a cost is logged as unknown rather than zero.
 
 ## Consequences
 
