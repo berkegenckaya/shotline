@@ -50,7 +50,7 @@ talk through Pub/Sub, which runs as the official emulator locally.
 | Poison messages | Retries with backoff, a dead-letter topic after five attempts, and `shotctl replay-dlq` once the cause is fixed | [`replay.go`](internal/platform/pubsub/replay.go) |
 | Deep pages and rows shifting during a live session | Keyset pagination on `(session_id, seq)` with opaque cursors | [`internal/stats`](internal/stats/service.go) |
 | One slow browser must not stall the others | One `LISTEN` connection fans out to per-session subscribers; a subscriber that falls behind is dropped and catches up on reconnect | [`internal/live/hub.go`](internal/live/hub.go) |
-| Browsers can't send auth headers on an event stream, and device keys can write | HMAC-signed watch tokens scoped to one session, valid for an hour | [`internal/live/token.go`](internal/live/token.go) |
+| Browsers can't send auth headers on an event stream, and device keys can write | HMAC-signed watch tokens scoped to one session, valid for an hour | [`internal/auth/token.go`](internal/auth/token.go) |
 | Reconnects after retries or replays could miss late metrics | Every (re)connect resends the session, then streams; the client upserts by id | [`internal/live/sse.go`](internal/live/sse.go) |
 | Model output can be wrong, cut off or about clubs that were never hit | Strict structured output with a per-session schema, then our own validation for every coach; versioned prompt; model, tokens and cost stored per summary; the call runs outside any transaction | [`internal/coach`](internal/coach/coach.go), [`sessions.go`](internal/processor/sessions.go) |
 | Deploys must not hang on open streams | Streams end on shutdown; the server drains in-flight requests on SIGTERM | [`cmd/ingest-api`](cmd/ingest-api/main.go) |
@@ -126,7 +126,7 @@ internal/
   processor/     shot-metrics consumer
   physics/       ball-flight model
   stats/         read queries and pagination
-  live/          LISTEN/NOTIFY hub, watch tokens, SSE, watch page
+  live/          LISTEN/NOTIFY hub, SSE, watch page
   events/        message contracts between services
   platform/      config, HTTP plumbing, Postgres, Pub/Sub, logging
 db/              migrations and sqlc queries

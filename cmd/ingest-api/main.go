@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/berkegenckaya/shotline/internal/auth"
 	"github.com/berkegenckaya/shotline/internal/events"
 	"github.com/berkegenckaya/shotline/internal/ingest"
 	"github.com/berkegenckaya/shotline/internal/live"
@@ -69,7 +70,7 @@ func run() error {
 	hub := live.NewHub(log, live.DefaultBuffer)
 	ingest.NewHandler(ingestSvc, log).Register(mux)
 	stats.NewHandler(statsSvc, log).Register(mux, ingestSvc)
-	live.NewHandler(hub, statsSvc, live.NewTokens(secret, time.Hour), log, ctx.Done()).Register(mux, ingestSvc)
+	live.NewHandler(hub, statsSvc, auth.NewTokens(secret, time.Hour), log, ctx.Done()).Register(mux, ingestSvc)
 	mux.HandleFunc("/", httpx.NotFound)
 
 	handler := httpx.Chain(mux,

@@ -23,7 +23,7 @@ import (
 type Handler struct {
 	hub    *Hub
 	stats  *stats.Service
-	tokens *Tokens
+	tokens *auth.Tokens
 	log    *slog.Logger
 
 	// done is closed when the server shuts down. http.Server.Shutdown waits
@@ -38,7 +38,7 @@ type Handler struct {
 }
 
 // NewHandler returns a Handler. done is closed on server shutdown.
-func NewHandler(hub *Hub, st *stats.Service, tokens *Tokens, log *slog.Logger, done <-chan struct{}) *Handler {
+func NewHandler(hub *Hub, st *stats.Service, tokens *auth.Tokens, log *slog.Logger, done <-chan struct{}) *Handler {
 	return &Handler{hub: hub, stats: st, tokens: tokens, log: log, done: done, Heartbeat: 15 * time.Second}
 }
 
@@ -116,7 +116,7 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 	}
 	granted, err := h.tokens.Verify(r.URL.Query().Get("token"))
 	if err != nil || granted != sessionID {
-		httpx.Error(w, r, http.StatusUnauthorized, ErrBadToken.Error())
+		httpx.Error(w, r, http.StatusUnauthorized, auth.ErrBadToken.Error())
 		return
 	}
 

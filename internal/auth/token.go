@@ -1,4 +1,4 @@
-package live
+package auth
 
 import (
 	"crypto/hmac"
