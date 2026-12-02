@@ -1,0 +1,9 @@
+.git
+.github
+bin
+docs
+loadtest
+*.env
+.env
+.terraform
+*.tfstate*
