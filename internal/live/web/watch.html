@@ -3,319 +3,440 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>shotline · live session</title>
+<title>shotline live session</title>
 <style>
   :root {
-    --bg: #0b130f; --panel: #111c16; --line: #1e2d25; --line-2: #2a3d32;
-    --text: #e7efe9; --muted: #8aa293; --faint: #55695c;
-    --live: #b6f24a; --warn: #f5b93b; --bad: #f2665a;
-    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
-    --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+    /* Turf and signage: the palette of a driving range in daylight. */
+    --night: #0e2417;       /* page, the darkest grass at the edges */
+    --turf: #1c4d2c;        /* mown stripe */
+    --turf-2: #215a34;      /* the other stripe */
+    --green: #2e7546;       /* target greens */
+    --sign: #f7f9f4;        /* yardage-sign white */
+    --ink: #13311f;         /* text on signs */
+    --ink-soft: #5b7363;
+    --line-soft: #dfe6dc;
+    --on-turf: #d9e7dc;     /* text on grass */
+    --on-turf-soft: #8fae98;
+    --live: #7fdc8c;
+    --warn: #f0bf2a;
+    --stop: #e0472f;
+    --display: "DIN Condensed", "DIN Alternate", "Bahnschrift Condensed", "Bahnschrift", "Arial Narrow", sans-serif;
+    --text: "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 var(--sans); }
-  .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-  main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
+  html, body { margin: 0; background: var(--night); color: var(--on-turf); font: 15px/1.45 var(--text); }
+  .figure { font-family: var(--display); font-variant-numeric: tabular-nums; letter-spacing: .01em; }
 
-  header { display: flex; align-items: center; gap: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
-  .brand { font-weight: 700; letter-spacing: -0.02em; font-size: 18px; }
-  .brand span { color: var(--live); }
-  .meta { color: var(--muted); font-size: 13px; }
-  .spacer { flex: 1; }
-  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 999px;
-          border: 1px solid var(--line-2); font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
-  .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
-  .pill[data-state=live] i { background: var(--live); animation: beat 1.6s infinite; }
-  .pill[data-state=closed] i { background: var(--bad); }
-  @keyframes beat { 0%,100% { box-shadow: 0 0 0 0 rgba(182,242,74,.6); } 50% { box-shadow: 0 0 0 6px rgba(182,242,74,0); } }
-  .units { display: inline-flex; border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; }
-  .units button { background: none; border: 0; color: var(--muted); padding: 5px 10px; font: 600 12px var(--sans); cursor: pointer; }
-  .units button[aria-pressed=true] { background: var(--line-2); color: var(--text); }
+  .top { display: flex; align-items: center; gap: 20px; padding: 14px 28px; }
+  .wordmark { font-weight: 800; font-size: 19px; letter-spacing: -.03em; color: var(--sign); }
+  .where { color: var(--on-turf-soft); font-size: 14px; }
+  .where b { color: var(--on-turf); font-weight: 600; }
+  .grow { flex: 1; }
+  .units { display: inline-flex; padding: 3px; border-radius: 999px; background: rgba(255,255,255,.06); }
+  .units button { border: 0; background: none; color: var(--on-turf-soft); font: 600 13px var(--text);
+                  padding: 5px 12px; border-radius: 999px; cursor: pointer; }
+  .units button[aria-pressed=true] { background: var(--sign); color: var(--ink); }
+  button:focus-visible { outline: 2px solid var(--sign); outline-offset: 2px; }
+  .status { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--on-turf); }
+  .status i { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); }
+  .status[data-state=live] i { background: var(--live); animation: beat 2s infinite; }
+  .status[data-state=closed] i { background: var(--stop); }
+  @keyframes beat { 0%,100% { box-shadow: 0 0 0 0 rgba(127,220,140,.55); } 60% { box-shadow: 0 0 0 7px rgba(127,220,140,0); } }
 
-  .hero { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 28px; padding: 24px 0; border-bottom: 1px solid var(--line); }
-  .carry .label { color: var(--muted); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
-  .carry .big { font: 700 88px/1 var(--mono); letter-spacing: -0.04em; margin: 6px 0 4px; }
-  .carry .big small { font-size: 22px; color: var(--muted); font-weight: 500; margin-left: 6px; letter-spacing: 0; }
-  .carry .sub { color: var(--muted); }
-  .badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font: 700 12px var(--mono); color: #0b130f; text-transform: uppercase; }
-  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; align-self: center; }
-  .stat { background: var(--panel); padding: 14px 16px; }
-  .stat .k { color: var(--muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
-  .stat .v { font: 600 24px var(--mono); margin-top: 4px; }
-  .stat .v small { font-size: 12px; color: var(--muted); margin-left: 3px; font-weight: 500; }
-  .flash { animation: flash .9s ease-out; }
-  @keyframes flash { from { color: var(--live); } }
+  .stage { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(340px, .9fr); gap: 24px; padding: 0 28px 28px; }
+  .range { position: relative; border-radius: 18px; overflow: hidden; background: var(--turf);
+           min-height: 560px; height: calc(100vh - 90px); max-height: 900px; }
+  .range svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .range .waiting { position: absolute; left: 50%; bottom: 18%; transform: translateX(-50%); width: min(80%, 360px);
+                    text-align: center; color: var(--on-turf); background: rgba(14,36,23,.72); padding: 14px 18px; border-radius: 12px; }
 
-  .grid { display: grid; grid-template-columns: minmax(320px, 420px) 1fr; gap: 20px; padding-top: 20px; }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; min-width: 0; }
-  .panel h2 { margin: 0 0 12px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; display: flex; justify-content: space-between; }
-  .panel h2 em { font-style: normal; color: var(--faint); text-transform: none; letter-spacing: 0; }
-  svg { display: block; width: 100%; height: auto; }
-  svg text { font: 10px var(--mono); fill: var(--faint); }
-  .right { display: grid; gap: 20px; align-content: start; }
+  .boards { display: grid; gap: 20px; align-content: start; }
+  .board { background: var(--sign); color: var(--ink); border-radius: 10px; padding: 22px 24px 20px;
+           box-shadow: 0 1px 0 rgba(255,255,255,.5) inset, 0 18px 40px -24px rgba(0,0,0,.6); }
+  .board h2 { margin: 0; font-size: 15px; font-weight: 700; }
+  .board .aside { color: var(--ink-soft); font-size: 14px; }
+  .head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 
+  .club { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 20px; }
+  .club i { width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 2px rgba(19,49,31,.15); }
+  .carry { display: flex; align-items: baseline; gap: 10px; margin: 22px 0 8px; }
+  .carry .figure { font-size: 128px; line-height: .82; color: var(--ink); }
+  .carry .unit { font-size: 20px; font-weight: 600; color: var(--ink-soft); }
+  .carry-note { color: var(--ink-soft); font-size: 14px; min-height: 20px; }
+  .numbers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px 12px; margin: 20px 0 6px;
+             padding-top: 16px; border-top: 1px solid var(--line-soft); }
+  .numbers dt { color: var(--ink-soft); font-size: 13px; }
+  .numbers dd { margin: 2px 0 0; font-family: var(--display); font-size: 30px; line-height: 1; font-variant-numeric: tabular-nums; }
+  .numbers dd small { font-family: var(--text); font-size: 12px; color: var(--ink-soft); margin-left: 3px; font-weight: 600; }
+  .flight { margin-top: 14px; }
+  .flight svg { display: block; width: 100%; height: 92px; }
+  .legend { display: flex; gap: 16px; font-size: 12px; color: var(--ink-soft); margin-top: 4px; }
+  .legend span::before { content: ""; display: inline-block; width: 16px; height: 0; margin-right: 6px; vertical-align: middle; border-top: 2px solid currentColor; }
+  .legend .avg::before { border-top-style: dashed; }
+
+  .bag { margin-top: 14px; }
+  .bag svg { display: block; width: 100%; }
+  .bag text { font-family: var(--text); }
+  .empty-bag { color: var(--ink-soft); font-size: 14px; margin: 10px 0 0; }
+
+  .log { padding: 4px 28px 48px; }
+  .log h2 { font-size: 17px; font-weight: 700; color: var(--sign); margin: 0 0 10px; }
+  .log h2 span { color: var(--on-turf-soft); font-weight: 500; margin-left: 8px; }
   table { width: 100%; border-collapse: collapse; }
-  th { text-align: right; color: var(--faint); font-weight: 600; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; padding: 6px 8px; border-bottom: 1px solid var(--line-2); }
-  td { text-align: right; padding: 7px 8px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-variant-numeric: tabular-nums; }
-  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
-  tbody tr.new { animation: rowin 1.2s ease-out; }
-  @keyframes rowin { from { background: rgba(182,242,74,.12); } }
-  td.pending { color: var(--faint); font-style: italic; }
-  .log { margin-top: 20px; }
-  .empty { color: var(--muted); padding: 28px 0; text-align: center; }
-  @media (max-width: 900px) { .hero, .grid { grid-template-columns: 1fr; } .stats { grid-template-columns: repeat(2, 1fr); } }
+  th { text-align: right; font-weight: 600; font-size: 13px; color: var(--on-turf-soft); padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.12); }
+  td { text-align: right; padding: 8px 10px; font-family: var(--display); font-size: 20px; font-variant-numeric: tabular-nums;
+       border-bottom: 1px solid rgba(255,255,255,.06); }
+  th:nth-child(-n+2), td:nth-child(-n+2) { text-align: left; }
+  th, td { white-space: nowrap; }
+  td.name { font-family: var(--text); font-size: 15px; font-weight: 600; }
+  td.name i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
+  td.waiting { font-family: var(--text); font-size: 14px; color: var(--on-turf-soft); }
+  tr.fresh td { background: rgba(127,220,140,.10); transition: background 2s; }
+
+  @media (max-width: 980px) {
+    .stage { grid-template-columns: 1fr; }
+    .range { height: 70vh; min-height: 480px; }
+    .carry .figure { font-size: 96px; }
+    .numbers { grid-template-columns: repeat(2, 1fr); }
+    .log { overflow-x: auto; }
+  }
+  @media (max-width: 640px) {
+    .top { flex-wrap: wrap; gap: 10px 14px; padding: 12px 16px; }
+    .where { order: 3; width: 100%; }
+    .stage { padding: 0 16px 20px; gap: 16px; }
+    .log { padding: 4px 16px 36px; }
+    .board { padding: 18px 18px 16px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .status[data-state=live] i { animation: none; } }
 </style>
 </head>
 <body>
-<main>
-  <header>
-    <div class="brand">shot<span>line</span></div>
-    <div class="meta">session <span class="num" id="sid">…</span> · <span class="num" id="count">0</span> shots</div>
-    <div class="spacer"></div>
-    <div class="units" role="group" aria-label="Units">
-      <button id="u-imp" aria-pressed="true">yd · mph</button><button id="u-met" aria-pressed="false">m · m/s</button>
-    </div>
-    <div class="pill" id="status" data-state="connecting"><i></i><span>connecting</span></div>
-  </header>
+<header class="top">
+  <div class="wordmark">shotline</div>
+  <div class="where">Live session <b id="sid">…</b>, <span id="count">no shots yet</span></div>
+  <div class="grow"></div>
+  <div class="units" role="group" aria-label="Distance units">
+    <button id="u-imp" aria-pressed="true">Yards</button><button id="u-met" aria-pressed="false">Metres</button>
+  </div>
+  <div class="status" id="status" data-state="connecting" role="status"><i></i><span>Connecting</span></div>
+</header>
 
-  <section class="hero">
-    <div class="carry">
-      <div class="label">Carry · last shot <span id="hero-club"></span></div>
-      <div class="big"><span id="hero-carry">—</span><small id="hero-unit"></small></div>
-      <div class="sub" id="hero-sub">Waiting for the first shot…</div>
-    </div>
-    <div class="stats" id="stats"></div>
+<main class="stage">
+  <section class="range" aria-label="The range from above, with every landing point">
+    <svg id="range" preserveAspectRatio="xMidYMax slice"></svg>
+    <div class="waiting" id="waiting">Waiting for the first shot. Each ball lands here a moment after it is hit.</div>
   </section>
 
-  <section class="grid">
-    <div class="panel">
-      <h2>Dispersion <em>top-down, landing points</em></h2>
-      <svg id="range" viewBox="0 0 400 520" role="img" aria-label="Landing points seen from above"></svg>
-    </div>
-    <div class="right">
-      <div class="panel">
-        <h2>Ball flight <em>side view, height exaggerated</em></h2>
-        <svg id="flight" viewBox="0 0 640 200" role="img" aria-label="Ball flight from the side"></svg>
+  <div class="boards">
+    <section class="board" aria-live="polite">
+      <div class="head">
+        <span class="club" id="last-club">Last shot</span>
+        <span class="aside" id="last-seq"></span>
       </div>
-      <div class="panel">
-        <h2>By club <em>processed shots</em></h2>
-        <table><thead><tr><th>Club</th><th>Shots</th><th>Carry</th><th>Total</th><th>Ball spd</th><th>Spread ±</th></tr></thead>
-        <tbody id="clubs"></tbody></table>
+      <div class="carry"><span class="figure" id="last-carry">–</span><span class="unit" id="last-unit"></span></div>
+      <div class="carry-note" id="last-note">Carry distance appears once the flight is calculated.</div>
+      <dl class="numbers" id="numbers"></dl>
+      <div class="flight">
+        <svg id="flight" viewBox="0 0 400 92" preserveAspectRatio="none" aria-label="Side view of this shot against the club average"></svg>
+        <div class="legend"><span id="lg-shot">This shot</span><span class="avg" id="lg-avg">Club average</span></div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="panel log">
-    <h2>Shots <em>newest first</em></h2>
-    <table><thead><tr><th>#</th><th>Club</th><th>Ball spd</th><th>Launch</th><th>Spin</th><th>Carry</th><th>Total</th><th>Apex</th><th>Side</th></tr></thead>
-    <tbody id="log"></tbody></table>
-    <div class="empty" id="log-empty">No shots yet.</div>
-  </section>
+    <section class="board">
+      <div class="head"><h2>Your bag today</h2><span class="aside">carry, shortest to longest shot</span></div>
+      <div class="bag"><svg id="bag" aria-label="Carry range per club"></svg></div>
+      <p class="empty-bag" id="bag-empty">Hit a few shots and each club's carry window shows up here.</p>
+    </section>
+  </div>
 </main>
+
+<section class="log">
+  <h2>Every shot<span id="log-count"></span></h2>
+  <table>
+    <thead><tr><th>Shot</th><th>Club</th><th>Ball speed</th><th>Launch</th><th>Spin</th><th>Carry</th><th>Total</th><th>Peak height</th><th>Offline</th></tr></thead>
+    <tbody id="log"></tbody>
+  </table>
+</section>
 
 <script>
 "use strict";
-// Everything is built with textContent / createElementNS, never innerHTML,
-// so nothing from the stream is ever interpreted as markup.
+// Everything from the stream is rendered with textContent / setAttribute,
+// never as markup.
 
-const CLUB_COLORS = { dr: "#f5a524", "3w": "#fb7c3c", "5w": "#fb923c", hy: "#facc15",
-  "3i": "#7dd3fc", "4i": "#60c5f7", "5i": "#38bdf8", "6i": "#22c5d8", "7i": "#2dd4bf", "8i": "#34d399", "9i": "#a3e635",
-  pw: "#c084fc", gw: "#e879f9", sw: "#f472b6", lw: "#fb7185" };
-const color = c => CLUB_COLORS[c] || "#cbd5e1";
+const CLUBS = {
+  dr: ["Driver", "#e0472f"], "3w": ["3 wood", "#f08a2c"], "5w": ["5 wood", "#f4a63a"], hy: ["Hybrid", "#e9b93b"],
+  "3i": ["3 iron", "#3b6fe0"], "4i": ["4 iron", "#4b7fe6"], "5i": ["5 iron", "#5f93ef"], "6i": ["6 iron", "#f2c230"],
+  "7i": ["7 iron", "#f6d04d"], "8i": ["8 iron", "#c9e04a"], "9i": ["9 iron", "#a8d84c"],
+  pw: ["Pitching wedge", "#b98cf0"], gw: ["Gap wedge", "#d58cf0"], sw: ["Sand wedge", "#f08cc8"], lw: ["Lob wedge", "#f07ca0"],
+};
+const clubName = c => (CLUBS[c] || [c])[0];
+const clubColor = c => (CLUBS[c] || [, "#dfe6dc"])[1];
+const FLAGS = ["#e0472f", "#f0bf2a", "#2c63d6", "#f7f9f4"];
 
 const UNITS = {
-  imperial: { dist: m => m * 1.09361, distU: "yd", speed: v => v * 2.23694, speedU: "mph", step: 50 },
-  metric:   { dist: m => m,           distU: "m",  speed: v => v,           speedU: "m/s", step: 50 },
+  yards:  { d: m => m * 1.09361, du: "yd", s: v => v * 2.23694, su: "mph", step: 50 },
+  metres: { d: m => m,           du: "m",  s: v => v,           su: "m/s", step: 50 },
 };
-let units = UNITS[localStorage.getItem("shotline.units") || "imperial"] || UNITS.imperial;
+let unitName = localStorage.getItem("shotline.units") === "metres" ? "metres" : "yards";
+let U = UNITS[unitName];
 
-const parts = location.pathname.split("/");
-const sessionId = parts[parts.length - 1];
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const sessionId = location.pathname.split("/").pop();
 const token = new URLSearchParams(location.search).get("token") || "";
-const shots = new Map();          // shot id -> shot; upserted, the stream may repeat one
+const shots = new Map(); // id -> shot; upserted because the stream may repeat one
 let latestId = null, ready = false;
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
-const svgEl = (tag, attrs = {}) => { const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
-const fmt = (v, d = 1) => v == null || Number.isNaN(v) ? "—" : v.toFixed(d);
+const S = (tag, attrs = {}, text) => { const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); if (text != null) n.textContent = text; return n; };
+const f1 = v => v == null || !Number.isFinite(v) ? "–" : v.toFixed(1);
+const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+const sd = a => { const m = mean(a); return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / Math.max(1, a.length - 1)); };
+const processed = all => all.filter(s => s.metrics);
+const byClub = list => { const g = new Map(); for (const s of list) { if (!g.has(s.club)) g.set(s.club, []); g.get(s.club).push(s); } return g; };
+const offline = m => `${f1(Math.abs(U.d(m.lateral_m)))} ${U.du} ${m.lateral_m >= 0 ? "right" : "left"}`;
 
 $("sid").textContent = sessionId.slice(0, 8);
 
 function setStatus(state, text) { $("status").dataset.state = state; $("status").lastElementChild.textContent = text; }
 
-// ---- stream ---------------------------------------------------------------
+// ---- stream ------------------------------------------------------------------
 function connect() {
   const es = new EventSource(`/v1/sessions/${encodeURIComponent(sessionId)}/live?token=${encodeURIComponent(token)}`);
   es.addEventListener("shot", e => {
-    const shot = JSON.parse(e.data);
-    const isNew = !shots.has(shot.id) || (!shots.get(shot.id).metrics && shot.metrics);
+    const shot = JSON.parse(e.data), prev = shots.get(shot.id);
+    const fresh = !prev || (!prev.metrics && shot.metrics);
     shots.set(shot.id, shot);
-    if (ready && isNew) latestId = shot.id;
-    if (ready) render(isNew ? shot.id : null);
+    if (!ready) return; // the catch-up burst is drawn once, on "ready"
+    if (fresh) latestId = shot.id;
+    render(fresh ? shot.id : null);
   });
   es.addEventListener("ready", () => {
     ready = true;
-    const sorted = [...shots.values()].sort((a, b) => b.seq - a.seq);
-    latestId = sorted.length ? sorted[0].id : null;
-    setStatus("live", "live");
+    const newest = [...shots.values()].sort((a, b) => b.seq - a.seq)[0];
+    latestId = newest ? newest.id : null;
+    setStatus("live", "Live");
     render(null);
   });
   es.onerror = () => {
-    // EventSource retries by itself unless the server refused the stream.
-    if (es.readyState === EventSource.CLOSED) setStatus("closed", "disconnected · token expired?");
-    else { ready = false; setStatus("connecting", "reconnecting"); }
+    // EventSource reconnects by itself unless the server refused the stream.
+    if (es.readyState === EventSource.CLOSED) setStatus("closed", "Link expired. Ask for a new watch link.");
+    else { ready = false; setStatus("connecting", "Reconnecting"); }
   };
 }
 
-// ---- rendering --------------------------------------------------------------
-function render(flashId) {
+// ---- render ------------------------------------------------------------------
+function render(freshId) {
   const all = [...shots.values()].sort((a, b) => b.seq - a.seq);
-  $("count").textContent = all.length;
-  renderHero(all, flashId);
-  renderRange(all);
-  renderFlight(all);
-  renderClubs(all);
-  renderLog(all, flashId);
+  $("count").textContent = all.length === 1 ? "1 shot" : all.length ? `${all.length} shots` : "no shots yet";
+  $("waiting").hidden = processed(all).length > 0;
+  drawRange(all, freshId);
+  drawLast(all);
+  drawBag(all);
+  drawLog(all, freshId);
 }
 
-function renderHero(all, flashId) {
-  const s = shots.get(latestId) || all[0];
-  if (!s) return;
-  const m = s.metrics, U = units;
-  $("hero-club").replaceChildren(el("span", { className: "badge", textContent: s.club, style: `background:${color(s.club)}` }));
-  $("hero-carry").textContent = m ? fmt(U.dist(m.carry_m), 1) : "…";
-  $("hero-unit").textContent = U.distU;
-  $("hero-sub").textContent = m ? `Shot #${s.seq} · total ${fmt(U.dist(m.total_m))} ${U.distU} · ${fmt(m.flight_time_s)} s in the air`
-                                : `Shot #${s.seq} · computing flight…`;
-  const rows = [
-    ["Total", m && U.dist(m.total_m), U.distU], ["Ball speed", U.speed(s.ball_speed_mps), U.speedU],
-    ["Club speed", s.club_speed_mps == null ? null : U.speed(s.club_speed_mps), U.speedU], ["Smash", m && m.smash_factor, "", 2],
-    ["Launch", s.launch_angle_deg, "°"], ["Spin", s.spin_rpm, "rpm", 0],
-    ["Apex", m && U.dist(m.apex_m), U.distU], ["Side", m && U.dist(m.lateral_m), U.distU + (m && m.lateral_m >= 0 ? " R" : " L")],
-  ];
-  $("stats").replaceChildren(...rows.map(([k, v, u, d = 1]) =>
-    el("div", { className: "stat" }, el("div", { className: "k", textContent: k }),
-      el("div", { className: "v" + (flashId ? " flash" : "") }, (k === "Side" && v != null ? fmt(Math.abs(v), d) : fmt(v, d)), el("small", { textContent: v == null ? "" : u })))));
-}
-
-function processed(all) { return all.filter(s => s.metrics); }
-
-function renderRange(all) {
-  const svg = $("range"), W = 400, H = 520, top = 24, bottom = 30, U = units;
+// The range, seen from above. The tee is at the bottom centre; the target
+// line runs straight up. Distances and offline use the same scale.
+function drawRange(all, freshId) {
+  const svg = $("range"), box = svg.getBoundingClientRect();
+  const W = Math.max(320, box.width), H = Math.max(420, box.height);
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const pts = processed(all);
-  const far = Math.max(100, ...pts.map(s => U.dist(s.metrics.total_m)));
-  const max = Math.ceil(far * 1.08 / U.step) * U.step;
-  const k = (H - top - bottom) / max, cx = W / 2, y0 = H - bottom;
-  const X = lat => cx + U.dist(lat) * k, Y = d => y0 - d * k;
+  const far = Math.max(U.step * 3, ...pts.map(s => U.d(s.metrics.total_m)));
+  const max = Math.ceil((far * 1.12) / U.step) * U.step;
+  const y0 = H - 46, k = (y0 - 30) / max, cx = W / 2;
+  const X = lat => cx + U.d(lat) * k, Y = d => y0 - d * k;
   const kids = [];
-  // fairway band and distance arcs
-  kids.push(svgEl("path", { d: `M${cx - 18},${y0} L${cx - 70},${top} L${cx + 70},${top} L${cx + 18},${y0} Z`, fill: "#13241a" }));
-  for (let d = U.step; d <= max; d += U.step) {
-    const r = d * k;
-    kids.push(svgEl("path", { d: `M${cx - r * 0.5},${y0 - r * 0.866} A${r},${r} 0 0 1 ${cx + r * 0.5},${y0 - r * 0.866}`, fill: "none", stroke: "#1e2d25" }));
-    const t = svgEl("text", { x: cx + 5, y: y0 - r + 12 }); t.textContent = d; kids.push(t); // on the target line: never clipped
+
+  // mown stripes, ten units deep
+  for (let d = -10, i = 0; Y(d) > -20; d += 10, i++)
+    kids.push(S("rect", { x: 0, y: Y(d + 10), width: W, height: 10 * k + .5, fill: i % 2 ? "#215a34" : "#1c4d2c" }));
+  kids.push(S("line", { x1: cx, y1: y0, x2: cx, y2: 0, stroke: "#fff", "stroke-opacity": .16, "stroke-dasharray": "2 7" }));
+
+  // target greens with flags, and yardage signs at the left edge
+  const offsets = [-0.06, 0.05, -0.04, 0.07, -0.05, 0.04, -0.06];
+  for (let d = U.step, i = 0; d < max; d += U.step, i++) {
+    const gx = cx + offsets[i % offsets.length] * W, gy = Y(d), r = Math.max(14, 9 * k);
+    kids.push(S("ellipse", { cx: gx, cy: gy, rx: r * 1.5, ry: r, fill: "#2e7546", stroke: "#3a8a55", "stroke-width": 1.5 }));
+    kids.push(S("line", { x1: gx, y1: gy, x2: gx, y2: gy - 20, stroke: "#f7f9f4", "stroke-width": 1.5 }));
+    kids.push(S("path", { d: `M${gx},${gy - 20} l11,3.5 l-11,3.5 z`, fill: FLAGS[i % FLAGS.length] }));
+    kids.push(S("rect", { x: 12, y: gy - 12, width: 40, height: 24, rx: 4, fill: "#f7f9f4" }));
+    kids.push(S("text", { x: 32, y: gy + 7, "text-anchor": "middle", style: "font-family: var(--display)", "font-size": 19, fill: "#13311f" }, d));
   }
-  kids.push(svgEl("line", { x1: cx, y1: y0, x2: cx, y2: top, stroke: "#2a3d32", "stroke-dasharray": "3 5" }));
-  const lab = svgEl("text", { x: 8, y: H - 10 }); lab.textContent = `${U.distU} · right of target is right`; kids.push(lab);
-  // one dispersion ellipse (mean ± 1 sd) per club with enough shots
-  for (const [club, list] of groupBy(pts)) {
+  kids.push(S("text", { x: 12, y: 26, "font-size": 12, fill: "#d9e7dc", "fill-opacity": .7 }, U.du === "yd" ? "Yards" : "Metres"));
+
+  // tee and mats
+  kids.push(S("rect", { x: cx - 46, y: y0 - 6, width: 92, height: 30, rx: 4, fill: "#2b6a40" }));
+  kids.push(S("rect", { x: cx - 12, y: y0 - 2, width: 24, height: 16, rx: 2, fill: "#3c8152" }));
+
+  // each club's typical landing area: mean carry and offline, one sigma either way
+  for (const [club, list] of byClub(pts)) {
     if (list.length < 3) continue;
-    const xs = list.map(s => s.metrics.lateral_m), ys = list.map(s => U.dist(s.metrics.carry_m));
-    kids.push(svgEl("ellipse", { cx: X(mean(xs)), cy: Y(mean(ys)), rx: Math.max(4, U.dist(sd(xs)) * k), ry: Math.max(4, sd(ys) * k),
-      fill: color(club), "fill-opacity": .08, stroke: color(club), "stroke-opacity": .5, "stroke-dasharray": "4 3" }));
+    const xs = list.map(s => s.metrics.lateral_m), ys = list.map(s => U.d(s.metrics.carry_m));
+    kids.push(S("ellipse", { cx: X(mean(xs)), cy: Y(mean(ys)), rx: Math.max(6, U.d(sd(xs)) * k), ry: Math.max(6, sd(ys) * k),
+      fill: clubColor(club), "fill-opacity": .12, stroke: clubColor(club), "stroke-opacity": .7, "stroke-dasharray": "5 4" }));
   }
-  // landing points, oldest first so the newest is drawn on top
-  for (const s of [...pts].reverse()) {
-    const latest = s.id === latestId, x = X(s.metrics.lateral_m), y = Y(U.dist(s.metrics.carry_m));
-    if (latest) {
-      const ring = svgEl("circle", { cx: x, cy: y, r: 6, fill: "none", stroke: color(s.club), "stroke-width": 2 });
-      ring.append(svgEl("animate", { attributeName: "r", values: "6;18", dur: "1.4s", repeatCount: "indefinite" }),
-                  svgEl("animate", { attributeName: "stroke-opacity", values: "1;0", dur: "1.4s", repeatCount: "indefinite" }));
-      kids.push(ring);
-    }
-    const dot = svgEl("circle", { cx: x, cy: y, r: latest ? 6 : 4, fill: color(s.club), "fill-opacity": latest ? 1 : .75, stroke: "#0b130f" });
-    const tip = svgEl("title"); tip.textContent = `#${s.seq} ${s.club} · ${fmt(U.dist(s.metrics.carry_m))} ${U.distU}`; dot.append(tip);
+
+  // flight paths from above: leave the tee on the start line, bend to the landing point, roll out
+  const path = s => {
+    const m = s.metrics, c = U.d(m.carry_m), t = U.d(m.total_m), start = (s.launch_direction_deg * Math.PI) / 180;
+    const lx = X(m.lateral_m), ly = Y(c), qx = cx + Math.tan(start) * c * 0.6 * k, qy = Y(c * 0.6);
+    return { carry: `M${cx},${y0} Q${qx},${qy} ${lx},${ly}`, roll: `M${lx},${ly} L${lx + (lx - qx) * ((t - c) / Math.max(1, c * 0.4))},${Y(t)}`,
+             land: [lx, ly], rest: [lx + (lx - qx) * ((t - c) / Math.max(1, c * 0.4)), Y(t)] };
+  };
+  const ordered = [...pts].reverse(); // oldest first, newest drawn on top
+  ordered.forEach((s, i) => {
+    if (s.id === latestId || i < ordered.length - 6) return; // faint trails for the previous five only
+    kids.push(S("path", { d: path(s).carry, fill: "none", stroke: clubColor(s.club), "stroke-opacity": .28, "stroke-width": 1.5 }));
+  });
+  for (const s of ordered) {
+    if (s.id === latestId) continue;
+    const [lx, ly] = path(s).land;
+    const dot = S("circle", { cx: lx, cy: ly, r: 4.5, fill: clubColor(s.club), stroke: "#0e2417", "stroke-width": 1.5 });
+    dot.append(S("title", {}, `Shot ${s.seq}, ${clubName(s.club)}: ${f1(U.d(s.metrics.carry_m))} ${U.du} carry, ${offline(s.metrics)}`));
     kids.push(dot);
   }
-  kids.push(svgEl("circle", { cx, cy: y0, r: 4, fill: "#e7efe9" })); // tee
+
+  // the newest shot: full trace and the ball itself, flown in if it just landed
+  const last = pts.find(s => s.id === latestId);
+  if (last) {
+    const p = path(last), color = clubColor(last.club), fly = last.id === freshId && !reduceMotion;
+    const dur = Math.min(2.2, Math.max(1.1, last.metrics.flight_time_s * 0.28));
+    const carry = S("path", { d: p.carry, fill: "none", stroke: color, "stroke-width": 3, "stroke-linecap": "round", pathLength: 1 });
+    const roll = S("path", { d: p.roll, fill: "none", stroke: "#f7f9f4", "stroke-width": 2, "stroke-dasharray": "3 4", "stroke-opacity": .8 });
+    const mark = S("circle", { cx: p.land[0], cy: p.land[1], r: 6, fill: "none", stroke: color, "stroke-width": 2.5 });
+    const ball = S("circle", { r: 6.5, fill: "#fff", stroke: "#0e2417", "stroke-width": 1.5 });
+    kids.push(carry, roll, mark, ball);
+    if (fly) {
+      carry.setAttribute("stroke-dasharray", "1"); carry.setAttribute("stroke-dashoffset", "1");
+      roll.setAttribute("opacity", 0); mark.setAttribute("opacity", 0);
+      const draw = S("animate", { attributeName: "stroke-dashoffset", from: 1, to: 0, dur: `${dur}s`, begin: "indefinite", fill: "freeze" });
+      const move = S("animateMotion", { path: `${p.carry} L${p.rest[0]},${p.rest[1]}`, dur: `${dur + 0.35}s`, begin: "indefinite", fill: "freeze",
+                                         keyPoints: "0;0.86;1", keyTimes: "0;0.76;1", calcMode: "linear" });
+      const show = n => n.append(S("set", { attributeName: "opacity", to: 1, begin: "indefinite" }));
+      carry.append(draw); ball.append(move); show(roll); show(mark);
+      requestAnimationFrame(() => {
+        draw.beginElement(); move.beginElement();
+        setTimeout(() => { roll.lastChild.beginElement(); mark.lastChild.beginElement(); }, dur * 1000);
+      });
+    } else {
+      ball.setAttribute("cx", p.rest[0]); ball.setAttribute("cy", p.rest[1]);
+    }
+  }
   svg.replaceChildren(...kids);
 }
 
-function renderFlight(all) {
-  const svg = $("flight"), W = 640, H = 200, left = 10, bottom = 22, U = units;
-  const pts = processed(all).slice(0, 25);
-  const maxD = Math.max(100, ...pts.map(s => U.dist(s.metrics.total_m)));
-  const maxH = Math.max(10, ...pts.map(s => U.dist(s.metrics.apex_m)));
-  const kx = (W - left - 20) / (maxD * 1.05), ky = (H - bottom - 14) / (maxH * 1.15), g = H - bottom;
-  const kids = [svgEl("line", { x1: 0, y1: g, x2: W, y2: g, stroke: "#2a3d32" })];
-  for (let d = U.step; d < maxD * 1.05; d += U.step) {
-    const t = svgEl("text", { x: left + d * kx - 8, y: H - 6 }); t.textContent = d; kids.push(t);
-    kids.push(svgEl("line", { x1: left + d * kx, y1: g, x2: left + d * kx, y2: g + 4, stroke: "#2a3d32" }));
+function drawLast(all) {
+  const s = shots.get(latestId) || all[0];
+  if (!s) return;
+  const m = s.metrics;
+  $("last-club").replaceChildren(el("i", { style: `background:${clubColor(s.club)}` }), clubName(s.club));
+  $("last-seq").textContent = `Shot ${s.seq}`;
+  $("last-carry").textContent = m ? f1(U.d(m.carry_m)) : "…";
+  $("last-unit").textContent = m ? `${U.du} carry` : "";
+  $("last-note").textContent = m ? `Rolled out to ${f1(U.d(m.total_m))} ${U.du}, ${offline(m)}, ${f1(m.flight_time_s)} seconds in the air.`
+                                 : "Calculating the flight…";
+  const rows = [
+    ["Ball speed", U.s(s.ball_speed_mps), U.su], ["Club speed", s.club_speed_mps == null ? null : U.s(s.club_speed_mps), U.su],
+    ["Smash", m && m.smash_factor, "", 2], ["Launch", s.launch_angle_deg, "°"],
+    ["Spin", s.spin_rpm, "rpm", 0], ["Peak height", m && U.d(m.apex_m), U.du],
+    ["Total", m && U.d(m.total_m), U.du], ["Hang time", m && m.flight_time_s, "s"],
+  ];
+  $("numbers").replaceChildren(...rows.flatMap(([k, v, u, dp = 1]) => {
+    const dd = el("dd", { textContent: v == null || !Number.isFinite(v) ? "–" : v.toFixed(dp) });
+    if (v != null && u) dd.append(el("small", { textContent: u }));
+    return [el("div", {}, el("dt", { textContent: k }), dd)];
+  }));
+  drawFlight(s, all);
+}
+
+// Side view of the last shot against the average of the same club.
+function drawFlight(s, all) {
+  const svg = $("flight"), kids = [], W = 400, H = 92, g = H - 6;
+  const same = processed(all).filter(x => x.club === s.club);
+  const avg = same.length > 1 ? { c: mean(same.map(x => U.d(x.metrics.carry_m))), a: mean(same.map(x => U.d(x.metrics.apex_m))) } : null;
+  const cur = s.metrics ? { c: U.d(s.metrics.carry_m), a: U.d(s.metrics.apex_m) } : null;
+  const maxC = Math.max(1, ...[cur, avg].filter(Boolean).map(x => x.c)) * 1.08;
+  const maxA = Math.max(1, ...[cur, avg].filter(Boolean).map(x => x.a)) * 1.15;
+  // A real flight peaks past halfway and falls steeper: put the control point at 55%.
+  const arc = (o, attrs) => S("path", { d: `M4,${g} Q${4 + o.c * .55 / maxC * (W - 8)},${g - 2 * o.a / maxA * (H - 14)} ${4 + o.c / maxC * (W - 8)},${g}`, fill: "none", ...attrs });
+  kids.push(S("line", { x1: 0, y1: g, x2: W, y2: g, stroke: "#dfe6dc", "stroke-width": 1.5 }));
+  if (avg) kids.push(arc(avg, { stroke: "#5b7363", "stroke-width": 1.5, "stroke-dasharray": "5 4", "vector-effect": "non-scaling-stroke" }));
+  if (cur) kids.push(arc(cur, { stroke: clubColor(s.club), "stroke-width": 3, "vector-effect": "non-scaling-stroke" }));
+  svg.replaceChildren(...kids);
+  $("lg-shot").style.color = clubColor(s.club);
+  $("lg-avg").hidden = !avg;
+}
+
+// Gapping chart: each club's carry from shortest to longest shot on one
+// scale, the middle 68% as a bar, the average as a tick.
+function drawBag(all) {
+  const svg = $("bag"), groups = [...byClub(processed(all))].map(([club, list]) => {
+    const c = list.map(s => U.d(s.metrics.carry_m));
+    return { club, n: list.length, min: Math.min(...c), max: Math.max(...c), avg: mean(c), sd: list.length > 1 ? sd(c) : 0 };
+  }).sort((a, b) => b.avg - a.avg);
+  $("bag-empty").hidden = groups.length > 0;
+  if (!groups.length) { svg.replaceChildren(); svg.setAttribute("height", 0); return; }
+  const W = 460, row = 44, top = 6, labelW = 128, numW = 70, H = top + groups.length * row + 24;
+  // Start the axis just below the shortest shot, not at zero: the gaps
+  // between clubs and each club's spread are what this chart is for.
+  const tick = U.step / 2;
+  const axisMin = Math.max(0, Math.floor((Math.min(...groups.map(g => g.min)) - tick / 2) / tick) * tick);
+  const axisMax = Math.ceil((Math.max(...groups.map(g => g.max)) + tick / 4) / tick) * tick;
+  const X = v => labelW + ((v - axisMin) / (axisMax - axisMin)) * (W - labelW - numW);
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("height", H);
+  const kids = [];
+  for (let d = axisMin; d <= axisMax; d += tick) {
+    kids.push(S("line", { x1: X(d), y1: top, x2: X(d), y2: H - 20, stroke: "#dfe6dc" }));
+    kids.push(S("text", { x: X(d), y: H - 4, "text-anchor": "middle", "font-size": 12, fill: "#5b7363" }, d));
   }
-  for (const s of [...pts].reverse()) {
-    const m = s.metrics, c = U.dist(m.carry_m), t = U.dist(m.total_m), a = U.dist(m.apex_m), latest = s.id === latestId;
-    // A quadratic curve peaks at half its control height, hence 2 * apex.
-    // Real flights peak later than halfway and drop steeper; this is a sketch.
-    kids.push(svgEl("path", { d: `M${left},${g} Q${left + c * 0.55 * kx},${g - 2 * a * ky} ${left + c * kx},${g} L${left + t * kx},${g}`,
-      fill: "none", stroke: color(s.club), "stroke-width": latest ? 2.5 : 1.2, "stroke-opacity": latest ? 1 : .28 }));
-  }
+  groups.forEach((g, i) => {
+    const y = top + i * row + row / 2, color = clubColor(g.club);
+    kids.push(S("circle", { cx: 6, cy: y, r: 5, fill: color }));
+    kids.push(S("text", { x: 18, y: y + 5, "font-size": 14, "font-weight": 600, fill: "#13311f" }, clubName(g.club)));
+    kids.push(S("line", { x1: X(g.min), y1: y, x2: X(g.max), y2: y, stroke: "#13311f", "stroke-opacity": .35, "stroke-width": 2 }));
+    const lo = Math.max(g.min, g.avg - g.sd), hi = Math.min(g.max, g.avg + g.sd);
+    kids.push(S("rect", { x: X(lo), y: y - 8, width: Math.max(4, X(hi) - X(lo)), height: 16, rx: 8, fill: color }));
+    kids.push(S("line", { x1: X(g.avg), y1: y - 12, x2: X(g.avg), y2: y + 12, stroke: "#13311f", "stroke-width": 2.5 }));
+    kids.push(S("text", { x: W, y: y + 3, "text-anchor": "end", style: "font-family: var(--display)", "font-size": 24, fill: "#13311f" }, g.avg.toFixed(0)));
+    kids.push(S("text", { x: W, y: y + 17, "text-anchor": "end", "font-size": 11, fill: "#5b7363" }, g.n === 1 ? "1 shot" : `${g.n} shots`));
+  });
   svg.replaceChildren(...kids);
 }
 
-function renderClubs(all) {
-  const U = units, rows = [];
-  const groups = [...groupBy(processed(all))].map(([club, list]) => ({ club, list,
-    carry: mean(list.map(s => U.dist(s.metrics.carry_m))) })).sort((a, b) => b.carry - a.carry);
-  for (const { club, list, carry } of groups) {
-    rows.push(el("tr", {},
-      el("td", {}, el("span", { className: "badge", textContent: club, style: `background:${color(club)}` })),
-      el("td", { textContent: list.length }),
-      el("td", { textContent: fmt(carry) }),
-      el("td", { textContent: fmt(mean(list.map(s => U.dist(s.metrics.total_m)))) }),
-      el("td", { textContent: fmt(mean(list.map(s => U.speed(s.ball_speed_mps)))) }),
-      el("td", { textContent: list.length > 1 ? fmt(U.dist(sd(list.map(s => s.metrics.lateral_m)))) : "—" })));
-  }
-  $("clubs").replaceChildren(...rows);
-}
-
-function renderLog(all, flashId) {
-  const U = units;
-  $("log-empty").hidden = all.length > 0;
+function drawLog(all, freshId) {
+  $("log-count").textContent = all.length ? `${all.length} so far` : "";
   $("log").replaceChildren(...all.map(s => {
     const m = s.metrics;
-    const tr = el("tr", { className: s.id === flashId ? "new" : "" },
+    const tr = el("tr", { className: s.id === freshId ? "fresh" : "" },
       el("td", { textContent: s.seq }),
-      el("td", {}, el("span", { className: "badge", textContent: s.club, style: `background:${color(s.club)}` })),
-      el("td", { textContent: fmt(U.speed(s.ball_speed_mps)) }),
-      el("td", { textContent: fmt(s.launch_angle_deg) + "°" }),
-      el("td", { textContent: fmt(s.spin_rpm, 0) }));
-    if (m) tr.append(
-      el("td", { textContent: fmt(U.dist(m.carry_m)) }),
-      el("td", { textContent: fmt(U.dist(m.total_m)) }),
-      el("td", { textContent: fmt(U.dist(m.apex_m)) }),
-      el("td", { textContent: fmt(Math.abs(U.dist(m.lateral_m))) + (m.lateral_m >= 0 ? " R" : " L") }));
-    else tr.append(el("td", { className: "pending", colSpan: 4, textContent: "computing…" }));
+      el("td", { className: "name" }, el("i", { style: `background:${clubColor(s.club)}` }), clubName(s.club)),
+      el("td", { textContent: f1(U.s(s.ball_speed_mps)) }),
+      el("td", { textContent: `${f1(s.launch_angle_deg)}°` }),
+      el("td", { textContent: Math.round(s.spin_rpm) }));
+    if (m) tr.append(el("td", { textContent: f1(U.d(m.carry_m)) }), el("td", { textContent: f1(U.d(m.total_m)) }),
+                     el("td", { textContent: f1(U.d(m.apex_m)) }),
+                     el("td", { textContent: `${f1(Math.abs(U.d(m.lateral_m)))} ${m.lateral_m >= 0 ? "R" : "L"}` }));
+    else tr.append(el("td", { className: "waiting", colSpan: 4, textContent: "Calculating the flight…" }));
     return tr;
   }));
 }
 
-function groupBy(list) { const g = new Map(); for (const s of list) { if (!g.has(s.club)) g.set(s.club, []); g.get(s.club).push(s); } return g; }
-function mean(a) { return a.reduce((x, y) => x + y, 0) / a.length; }
-function sd(a) { const m = mean(a); return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / Math.max(1, a.length - 1)); }
-
-// ---- units toggle ---------------------------------------------------------
+// ---- controls ----------------------------------------------------------------
 function setUnits(name) {
-  units = UNITS[name]; localStorage.setItem("shotline.units", name);
-  $("u-imp").setAttribute("aria-pressed", name === "imperial"); $("u-met").setAttribute("aria-pressed", name === "metric");
+  unitName = name; U = UNITS[name]; localStorage.setItem("shotline.units", name);
+  $("u-imp").setAttribute("aria-pressed", name === "yards"); $("u-met").setAttribute("aria-pressed", name === "metres");
   render(null);
 }
-$("u-imp").onclick = () => setUnits("imperial");
-$("u-met").onclick = () => setUnits("metric");
-setUnits(units === UNITS.metric ? "metric" : "imperial");
+$("u-imp").onclick = () => setUnits("yards");
+$("u-met").onclick = () => setUnits("metres");
+let resizeTimer;
+addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => render(null), 120); });
+setUnits(unitName);
 
-if (!token) setStatus("closed", "no token in link");
+if (!token) setStatus("closed", "This link has no token. Open the watch link you were given.");
 else connect();
 </script>
 </body>
