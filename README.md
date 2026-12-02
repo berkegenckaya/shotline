@@ -4,10 +4,12 @@ A backend for golf launch monitors, written in Go. Devices send each shot
 as it is hit; shotline stores it, computes the ball's flight with a physics
 model, and streams the result to anyone watching the session live.
 
-![A live session: landing points on the range, the last shot and carry per club](docs/img/live-session.png)
+![A live session: balls landing on the range as they are hit, the last shot and carry per club](docs/img/live-session.gif)
 
-*The live session page while a simulated launch monitor hits balls: every
-landing point on the range, the last shot, and each club's carry window.*
+*The live session page while a simulated launch monitor hits balls. Each
+shot travels device → API → outbox → Pub/Sub → flight model → Postgres
+NOTIFY → this page. Locally, a stored shot is processed in a median of
+about 160 ms (p95 about 250 ms, 134 shots).*
 
 ## What it does
 
