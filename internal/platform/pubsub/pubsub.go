@@ -12,13 +12,15 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
+
+	"github.com/berkegenckaya/shotline/internal/messaging"
 )
 
-// DeadLetterTopic receives messages that failed MaxDeliveryAttempts times.
-const DeadLetterTopic = "shotline.dead-letter"
-
-// MaxDeliveryAttempts before a message is dead-lettered.
-const MaxDeliveryAttempts = 5
+// The dead-letter rules are shared with the other broker adapter.
+const (
+	DeadLetterTopic     = messaging.DeadLetterTopic
+	MaxDeliveryAttempts = messaging.MaxDeliveryAttempts
+)
 
 // Subscription describes one consumer of one topic.
 type Subscription struct {
