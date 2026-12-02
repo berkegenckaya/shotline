@@ -3,6 +3,7 @@ package stats_test
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -58,6 +59,34 @@ func (f *fixture) addShots(seqs ...int32) {
 		if err != nil {
 			f.t.Fatal(err)
 		}
+	}
+}
+
+// addProcessed records a shot together with the metrics the processor
+// would have written, so aggregates can be checked against known numbers.
+func (f *fixture) addProcessed(seq int32, club string, carry, lateral float64, clubSpeed *float64) {
+	f.t.Helper()
+	ctx := context.Background()
+	q := db.New(f.pool)
+	shot, err := q.InsertShot(ctx, db.InsertShotParams{
+		SessionID: f.sessionID, AthleteID: f.athleteID, Seq: seq, Club: club,
+		BallSpeedMps: 50 + float64(seq), ClubSpeedMps: clubSpeed,
+		LaunchAngleDeg: 16, SpinRpm: 7000, CapturedAt: time.Now(),
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var smash *float64
+	if clubSpeed != nil {
+		v := shot.BallSpeedMps / *clubSpeed
+		smash = &v
+	}
+	err = q.InsertShotMetrics(ctx, db.InsertShotMetricsParams{
+		ShotID: shot.ID, CarryM: carry, TotalM: carry + 5, ApexM: 25,
+		LateralM: lateral, FlightTimeS: 6, SmashFactor: smash, ModelVersion: "test",
+	})
+	if err != nil {
+		f.t.Fatal(err)
 	}
 }
 
@@ -185,6 +214,83 @@ func TestListShots(t *testing.T) {
 			if !errors.Is(err, stats.ErrBadCursor) {
 				t.Errorf("cursor %q: err = %v, want ErrBadCursor", cursor, err)
 			}
+		}
+	})
+}
+
+func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+
+func TestClubStats(t *testing.T) {
+	pool, _ := pgtest.New(t)
+	ctx := context.Background()
+	speed := func(v float64) *float64 { return &v }
+
+	f := newFixture(t, pool)
+	// 7i: carries 100..140 and laterals -4..4, chosen so every expected
+	// value below can be worked out by hand.
+	for i, carry := range []float64{100, 110, 120, 130, 140} {
+		f.addProcessed(int32(i+1), "7i", carry, float64(i*2-4), speed(40)) //nolint:gosec // tiny loop index
+	}
+	// driver: a single shot, without club speed.
+	f.addProcessed(6, "driver", 230, 10, nil)
+	// An unprocessed shot must not count anywhere.
+	f.addShots(7)
+
+	t.Run("aggregates per club, longest club first", func(t *testing.T) {
+		clubs, err := f.svc.ClubStats(ctx, f.athleteID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(clubs) != 2 || clubs[0].Club != "driver" || clubs[1].Club != "7i" {
+			t.Fatalf("clubs = %+v, want driver then 7i", clubs)
+		}
+
+		iron := clubs[1]
+		if iron.Shots != 5 {
+			t.Errorf("7i shots = %d, want 5 (the unprocessed shot is excluded)", iron.Shots)
+		}
+		// percentile_cont interpolates: p10 of 100..140 sits 40% of the
+		// way from 100 to 110.
+		want := stats.Distribution{Avg: 120, P10: 104, P50: 120, P90: 136, Best: 140}
+		if got := iron.Carry; !near(got.Avg, want.Avg) || !near(got.P10, want.P10) ||
+			!near(got.P50, want.P50) || !near(got.P90, want.P90) || !near(got.Best, want.Best) {
+			t.Errorf("7i carry = %+v, want %+v", got, want)
+		}
+		// Sample stddev of -4,-2,0,2,4: sqrt((16+4+0+4+16)/4) = sqrt(10).
+		if iron.LateralStddev == nil || !near(*iron.LateralStddev, math.Sqrt(10)) {
+			t.Errorf("7i lateral stddev = %v, want sqrt(10)", iron.LateralStddev)
+		}
+		// Ball speeds 51..55 over a 40 m/s club speed.
+		if iron.SmashAvg == nil || !near(*iron.SmashAvg, 53.0/40) {
+			t.Errorf("7i smash = %v, want %v", iron.SmashAvg, 53.0/40)
+		}
+		if !near(iron.BallSpeed.Avg, 53) || !near(iron.BallSpeed.Best, 55) {
+			t.Errorf("7i ball speed = %+v, want avg 53 best 55", iron.BallSpeed)
+		}
+	})
+
+	t.Run("undefined values are null, not zero", func(t *testing.T) {
+		clubs, err := f.svc.ClubStats(ctx, f.athleteID, "driver")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(clubs) != 1 {
+			t.Fatalf("got %d clubs, want only driver", len(clubs))
+		}
+		if d := clubs[0]; d.LateralStddev != nil || d.SmashAvg != nil {
+			t.Errorf("driver stddev = %v, smash = %v; want both nil (1 shot, no club speed)",
+				d.LateralStddev, d.SmashAvg)
+		}
+	})
+
+	t.Run("athletes only see their own shots", func(t *testing.T) {
+		other := newFixture(t, pool)
+		clubs, err := other.svc.ClubStats(ctx, other.athleteID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(clubs) != 0 {
+			t.Errorf("new athlete sees %d clubs, want 0", len(clubs))
 		}
 	})
 }
