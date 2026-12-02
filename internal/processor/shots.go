@@ -15,9 +15,6 @@ import (
 	"github.com/berkegenckaya/shotline/internal/platform/postgres/db"
 )
 
-// ShotProcessedChannel is the Postgres NOTIFY channel live views listen on.
-const ShotProcessedChannel = "shot_processed"
-
 // ErrPermanent marks a message that can never succeed (malformed payload,
 // impossible physics). Retrying is pointless; it goes to the dead-letter topic.
 var ErrPermanent = errors.New("permanent failure")
@@ -98,7 +95,7 @@ func (s *Shots) Handle(ctx context.Context, data []byte) error {
 	payload, _ := json.Marshal(map[string]string{
 		"session_id": evt.SessionID.String(), "shot_id": evt.ShotID.String(),
 	})
-	if err := q.Notify(ctx, db.NotifyParams{Channel: ShotProcessedChannel, Payload: string(payload)}); err != nil {
+	if err := q.Notify(ctx, db.NotifyParams{Channel: events.ShotProcessedChannel, Payload: string(payload)}); err != nil {
 		return fmt.Errorf("notify: %w", err)
 	}
 	return tx.Commit(ctx)

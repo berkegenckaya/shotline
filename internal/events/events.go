@@ -17,6 +17,11 @@ const (
 	TopicSessionClosed = "sessions.closed"
 )
 
+// ShotProcessedChannel is the Postgres NOTIFY channel the processor
+// signals on after storing a shot's metrics; live views LISTEN on it.
+// Payload: {"session_id": ..., "shot_id": ...}.
+const ShotProcessedChannel = "shot_processed"
+
 // ShotRecorded is published once for every stored shot.
 type ShotRecorded struct {
 	EventID    uuid.UUID `json:"event_id"`
