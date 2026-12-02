@@ -23,6 +23,7 @@ import (
 	"github.com/berkegenckaya/shotline/internal/auth"
 	"github.com/berkegenckaya/shotline/internal/chat"
 	"github.com/berkegenckaya/shotline/internal/coach"
+	"github.com/berkegenckaya/shotline/internal/demo"
 	"github.com/berkegenckaya/shotline/internal/events"
 	"github.com/berkegenckaya/shotline/internal/ingest"
 	"github.com/berkegenckaya/shotline/internal/live"
@@ -96,12 +97,23 @@ func Run() error {
 	hub := live.NewHub(log, live.DefaultBuffer)
 	ingest.NewHandler(ingestSvc, log).Register(mux)
 	stats.NewHandler(statsSvc, log).Register(mux, ingestSvc)
-	live.NewHandler(hub, statsSvc, auth.NewTokens(auth.PurposeWatch, secret, time.Hour), log, ctx.Done()).Register(mux, ingestSvc)
+	watchTokens := auth.NewTokens(auth.PurposeWatch, secret, time.Hour)
+	live.NewHandler(hub, statsSvc, watchTokens, log, ctx.Done()).Register(mux, ingestSvc)
 	agent := chat.NewAgent(chatModel, chat.NewTools(statsSvc), chat.DefaultLimits(), log)
 	// Same secret as watch tokens: the purpose in each signature keeps the
 	// two kinds apart.
 	chatTokens := auth.NewTokens(auth.PurposeChat, secret, time.Hour)
 	chat.NewHandler(agent, chat.NewStore(db), chatTokens, daily, log).Register(mux, ingestSvc)
+
+	demoSession, ok, err := demo.SessionFromEnv()
+	if err != nil {
+		return err
+	}
+	var demoPtr *demo.Session
+	if ok {
+		demoPtr = &demoSession
+	}
+	demo.NewHandler(statsSvc, watchTokens, chatTokens, demoPtr, log).Register(mux)
 	mux.HandleFunc("/", httpx.NotFound)
 
 	handler := httpx.Chain(httpx.NameSpanByRoute(mux),
