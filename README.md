@@ -1,0 +1,146 @@
+# shotline
+
+A backend for golf launch monitors, written in Go. Devices send each shot
+as it is hit; shotline stores it, computes the ball's flight with a physics
+model, and streams the result to anyone watching the session live.
+
+![A live session: landing points on the range, the last shot and carry per club](docs/img/live-session.png)
+
+*The live session page while a simulated launch monitor hits balls: every
+landing point on the range, the last shot, and each club's carry window.*
+
+## What it does
+
+- **Ingest.** Devices authenticate with their own API key and post shots.
+  Retries are safe: every write takes an `Idempotency-Key`.
+- **Process.** Each shot becomes an event. A separate service runs it
+  through a ball-flight model (drag and Magnus lift, integrated with RK4)
+  and stores carry, total, peak height, offline distance and flight time.
+- **Read.** Shots are listed with cursor pagination, and per-club stats
+  show averages, percentiles and dispersion.
+- **Watch live.** A short-lived, read-only link streams a session over
+  Server-Sent Events to a page that shows each ball landing.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  device[Launch monitor] -->|HTTPS + API key| api[ingest-api]
+  api -->|one transaction: shot + outbox row| pg[(PostgreSQL)]
+  relay[outbox relay] -->|polls| pg
+  relay -->|publish, ordered per session| ps[[Pub/Sub: shots.recorded]]
+  ps --> proc[processor: flight model]
+  proc -->|metrics + NOTIFY| pg
+  ps -.->|after 5 failures| dlq[[dead-letter topic]]
+  pg -->|LISTEN| hub[live hub in ingest-api]
+  hub -->|SSE| browser[Watch page]
+```
+
+Two services: `ingest-api` (HTTP, read side and live streams) and
+`processor` (outbox relay and event consumers). They share PostgreSQL and
+talk through Pub/Sub, which runs as the official emulator locally.
+
+## Design decisions worth a look
+
+| Problem | Approach | Where |
+|---|---|---|
+| Writing to the database *and* publishing an event can't be atomic | Transactional outbox: the event row commits with the shot; a relay publishes it afterwards, at least once, using `FOR UPDATE SKIP LOCKED` so relays can scale out | [`internal/outbox`](internal/outbox/relay.go) |
+| At-least-once delivery means duplicates | Consumers record each event id in the same transaction as their work, and the API stores responses per `Idempotency-Key` | [`internal/processor`](internal/processor/shots.go), [`internal/ingest`](internal/ingest/service.go) |
+| Shots of one session must be handled in order | Pub/Sub ordering keys per session; a failed event holds back later ones for the same session only | [`internal/platform/pubsub`](internal/platform/pubsub/pubsub.go) |
+| Poison messages | Retries with backoff, a dead-letter topic after five attempts, and `shotctl replay-dlq` once the cause is fixed | [`replay.go`](internal/platform/pubsub/replay.go) |
+| Deep pages and rows shifting during a live session | Keyset pagination on `(session_id, seq)` with opaque cursors | [`internal/stats`](internal/stats/service.go) |
+| One slow browser must not stall the others | One `LISTEN` connection fans out to per-session subscribers; a subscriber that falls behind is dropped and catches up on reconnect | [`internal/live/hub.go`](internal/live/hub.go) |
+| Browsers can't send auth headers on an event stream, and device keys can write | HMAC-signed watch tokens scoped to one session, valid for an hour | [`internal/live/token.go`](internal/live/token.go) |
+| Reconnects after retries or replays could miss late metrics | Every (re)connect resends the session, then streams; the client upserts by id | [`internal/live/sse.go`](internal/live/sse.go) |
+| Deploys must not hang on open streams | Streams end on shutdown; the server drains in-flight requests on SIGTERM | [`cmd/ingest-api`](cmd/ingest-api/main.go) |
+
+The stack is deliberately plain: the standard library's `net/http`,
+`pgx` with `sqlc`-generated queries, `goose` migrations and `slog`. The
+watch page is a single HTML file embedded in the binary, with no frontend
+build.
+
+## Run it locally
+
+You need Go 1.27+ and Docker.
+
+```sh
+make up              # PostgreSQL + Pub/Sub emulator, then migrations
+make run-api         # terminal 1: ingest-api on :8080
+make run-processor   # terminal 2: relay + consumer on :8081
+make demo            # terminal 3: fake launch monitor; prints a watch link
+```
+
+Open the printed link to watch the session. To change what gets hit:
+
+```sh
+make demo DEMO_ARGS="-shots 60 -interval 1s -clubs pw,9i,7i,5i,3w,dr"
+```
+
+## API
+
+| Method and path | Auth | |
+|---|---|---|
+| `POST /v1/sessions` | device key | Start a session |
+| `POST /v1/sessions/{id}/shots` | device key + `Idempotency-Key` | Record a shot |
+| `POST /v1/sessions/{id}/close` | device key | Close a session |
+| `GET /v1/sessions/{id}/shots?cursor=&limit=` | device key | Shots with metrics, paginated |
+| `GET /v1/athletes/{id}/stats?club=` | device key | Per-club stats |
+| `POST /v1/sessions/{id}/watch-token` | device key | Issue a watch link |
+| `GET /v1/sessions/{id}/live?token=` | watch token | Server-Sent Events stream |
+| `GET /watch/{id}?token=` | watch token | Live session page |
+| `GET /healthz`, `GET /readyz` | none | Liveness and readiness |
+
+Errors use RFC 9457 `application/problem+json`. Device keys are created
+with `go run ./cmd/shotctl create-device -athlete "Name"`; only their
+SHA-256 hash is stored.
+
+## Tests
+
+```sh
+make test         # everything, including Docker-backed integration tests, with -race
+make test-short   # unit tests only, no Docker
+```
+
+Integration tests run against a real PostgreSQL in a container and against
+the Pub/Sub emulator. They cover failure paths as well as happy paths: a
+killed database connection, a slow subscriber, retried requests, poison
+messages.
+
+## Layout
+
+```
+cmd/
+  ingest-api/    HTTP API, read side and live streams
+  processor/     outbox relay and event consumers
+  shotctl/       operator CLI: migrate, create-device, replay-dlq
+  simulator/     fake launch monitor for demos
+internal/
+  ingest/        sessions and shots, validation, idempotency
+  outbox/        relay from the outbox table to Pub/Sub
+  processor/     shot-metrics consumer
+  physics/       ball-flight model
+  stats/         read queries and pagination
+  live/          LISTEN/NOTIFY hub, watch tokens, SSE, watch page
+  events/        message contracts between services
+  platform/      config, HTTP plumbing, Postgres, Pub/Sub, logging
+db/              migrations and sqlc queries
+```
+
+## Status
+
+Done: ingest, event pipeline with dead-lettering, flight model, read API,
+live streaming and the watch page.
+
+Next: an AI coaching summary when a session closes, OpenTelemetry tracing
+across both services, CI with linting and load tests, then Terraform and a
+deployment to Cloud Run with Cloud SQL. The phases are in
+[docs/plan.md](docs/plan.md), and every significant decision has an
+[ADR](docs/adr/README.md).
+
+## How it was built
+
+I was new to Go when I started this. I built it with an AI coding assistant
+as a pair, and I documented how: who made which decisions, how the AI's
+output was checked, and every mistake it made along the way. See
+[docs/ai-workflow.md](docs/ai-workflow.md) and the raw
+[docs/ai-log.md](docs/ai-log.md).
