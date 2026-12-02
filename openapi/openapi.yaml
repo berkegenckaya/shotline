@@ -1,0 +1,1100 @@
+openapi: 3.1.0
+info:
+  title: shotline API
+  version: 1.0.0
+  summary: Shot data from golf launch monitors, live sessions and an AI coach.
+  description: |
+    Launch monitors post shots as they are hit; shotline stores them,
+    computes each ball's flight asynchronously and streams the results.
+
+    **Units.** Shots are posted with speeds in mph, as devices report them.
+    Everything the API returns is SI: speeds in m/s, distances in metres,
+    times in seconds. Angles are degrees, spin is rpm.
+
+    **Eventual consistency.** A shot is stored when its POST returns; its
+    flight metrics are computed afterwards by another service, so `metrics`
+    is `null` until then (typically well under a second).
+
+    **Errors** are RFC 9457 `application/problem+json`. Validation errors
+    carry an `errors` object of field → message.
+
+    **Idempotency.** Writes accept an `Idempotency-Key`; recording a shot
+    requires one. A retry with the same key gets the stored response back
+    with `Idempotent-Replayed: true`. The same key on a different request
+    is rejected with 422.
+servers:
+  - url: https://shotline-alpha.vercel.app
+    description: Public demo
+  - url: http://localhost:8080
+    description: Local (`make run-api`)
+
+tags:
+  - name: Ingest
+    description: Sessions and shots, written by launch monitors.
+  - name: Read
+    description: Shots, stats and coaching notes of the device's athlete.
+  - name: Live
+    description: Watch a session over Server-Sent Events.
+  - name: Coach chat
+    description: Ask an AI coach about all of an athlete's sessions.
+  - name: Operations
+    description: Health checks and the hosted demo's pages.
+
+security:
+  - deviceKey: []
+
+paths:
+  /v1/sessions:
+    post:
+      tags: [Ingest]
+      operationId: startSession
+      summary: Start a session
+      description: Opens a session for the calling device's athlete. The body must be empty.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "201":
+          description: Session started.
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/KeyReused"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/sessions/{id}/shots:
+    parameters:
+      - $ref: "#/components/parameters/SessionID"
+    post:
+      tags: [Ingest]
+      operationId: recordShot
+      summary: Record a shot
+      description: |
+        Stores the shot and, in the same transaction, the event that gets
+        its flight computed. `seq` must be unique within the session.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyRequired"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShotRequest"
+      responses:
+        "201":
+          description: Shot stored, as recorded (speeds converted to m/s).
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecordedShot"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The session is closed, or a shot with this `seq` exists.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "413":
+          $ref: "#/components/responses/TooLarge"
+        "422":
+          description: A field is out of range (see `errors`), or the key was used for a different request.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                title: Invalid shot
+                status: 422
+                instance: /v1/sessions/837174c3-e459-49c4-bd02-5f05bd29510f/shots
+                errors:
+                  ball_speed_mph: must be between 5 and 250
+        "500":
+          $ref: "#/components/responses/Internal"
+    get:
+      tags: [Read]
+      operationId: listShots
+      summary: List a session's shots
+      description: |
+        Shots in `seq` order with their metrics, paginated by an opaque
+        cursor. Pages stay stable while new shots arrive.
+      parameters:
+        - name: cursor
+          in: query
+          description: "`next_cursor` from the previous page."
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+      responses:
+        "200":
+          description: One page of shots.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShotPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/sessions/{id}/close:
+    parameters:
+      - $ref: "#/components/parameters/SessionID"
+    post:
+      tags: [Ingest]
+      operationId: closeSession
+      summary: Close a session
+      description: |
+        Ends the session and starts its coaching notes. Closing a closed
+        session succeeds and changes nothing.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: The closed session.
+          headers:
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/KeyReused"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/sessions/{id}/summary:
+    parameters:
+      - $ref: "#/components/parameters/SessionID"
+    get:
+      tags: [Read]
+      operationId: getCoaching
+      summary: Get a session's coaching notes
+      responses:
+        "200":
+          description: The notes, or their status while they are not ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Coaching"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/athletes/{id}/stats:
+    get:
+      tags: [Read]
+      operationId: getClubStats
+      summary: Per-club stats
+      description: |
+        Averages, percentiles and dispersion over the athlete's processed
+        shots. A device key reads only its own athlete; any other id is 404.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: club
+          in: query
+          description: Only this club.
+          schema:
+            $ref: "#/components/schemas/Club"
+      responses:
+        "200":
+          description: Stats per club.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [athlete_id, clubs]
+                properties:
+                  athlete_id:
+                    type: string
+                    format: uuid
+                  clubs:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ClubStats"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/sessions/{id}/watch-token:
+    parameters:
+      - $ref: "#/components/parameters/SessionID"
+    post:
+      tags: [Live]
+      operationId: issueWatchToken
+      summary: Issue a watch link
+      description: |
+        A read-only token for this one session, valid for an hour. Browsers
+        cannot send headers on an event stream, so it goes in the URL.
+      responses:
+        "201":
+          description: Token and ready-made links.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, expires_at, stream_url, watch_url]
+                properties:
+                  token:
+                    type: string
+                  expires_at:
+                    type: string
+                    format: date-time
+                  stream_url:
+                    type: string
+                    examples: ["/v1/sessions/837174c3-e459-49c4-bd02-5f05bd29510f/live?token=..."]
+                  watch_url:
+                    type: string
+                    examples: ["/watch/837174c3-e459-49c4-bd02-5f05bd29510f?token=..."]
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/sessions/{id}/live:
+    parameters:
+      - $ref: "#/components/parameters/SessionID"
+    get:
+      tags: [Live]
+      operationId: streamSession
+      summary: Stream a session live
+      description: |
+        Server-Sent Events. Every (re)connect first sends the whole session,
+        then each shot as its metrics are computed. Upsert shots by `id`:
+        the same shot can arrive more than once.
+
+        | event | data |
+        |---|---|
+        | `shot` | a [`Shot`](#/components/schemas/Shot) |
+        | `summary` | a [`Coaching`](#/components/schemas/Coaching), when the notes change |
+        | `ready` | [`StreamReady`](#/components/schemas/StreamReady): the catch-up is complete |
+
+        Comments (`: ping`) keep the connection open. The stream sets
+        `retry: 2000`.
+      security:
+        - watchToken: []
+      responses:
+        "200":
+          description: An event stream that stays open.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              example: |
+                retry: 2000
+
+                event: shot
+                data: {"id":"5b0c…","seq":1,"club":"7i","ball_speed_mps":53.6,…,"metrics":{"carry_m":148.2,…}}
+
+                event: ready
+                data: {"shots":1}
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /watch/{id}:
+    parameters:
+      - $ref: "#/components/parameters/SessionID"
+    get:
+      tags: [Live]
+      operationId: watchPage
+      summary: Live session page
+      description: |
+        The HTML page that opens the stream. The token is checked by the
+        stream, not here. A chat token in the fragment (`#chat=<token>`)
+        adds the coach chat; fragments never reach the server.
+      security:
+        - watchToken: []
+      responses:
+        "200":
+          description: The page.
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /v1/chat/token:
+    post:
+      tags: [Coach chat]
+      operationId: issueChatToken
+      summary: Issue a chat token
+      description: A token for the device's athlete, valid for an hour.
+      responses:
+        "201":
+          description: Token issued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Token"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /v1/chat/conversations:
+    post:
+      tags: [Coach chat]
+      operationId: createConversation
+      summary: Start a conversation
+      security:
+        - chatToken: []
+      responses:
+        "201":
+          description: Conversation created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id]
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/chat/conversations/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ConversationID"
+    get:
+      tags: [Coach chat]
+      operationId: getConversation
+      summary: What was said so far
+      description: |
+        Questions and answers, with the tools each answer used and what
+        they found. Raw tool results stay on the server.
+      security:
+        - chatToken: []
+      responses:
+        "200":
+          description: The conversation.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, messages]
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  messages:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ChatMessage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /v1/chat/conversations/{id}/messages:
+    parameters:
+      - $ref: "#/components/parameters/ConversationID"
+    post:
+      tags: [Coach chat]
+      operationId: ask
+      summary: Ask the coach
+      description: |
+        The answer streams as Server-Sent Events while the coach works:
+
+        | event | data |
+        |---|---|
+        | `tool_start` | [`ChatEvent`](#/components/schemas/ChatEvent) with `id`, `tool`, `args` |
+        | `tool_end` | [`ChatEvent`](#/components/schemas/ChatEvent) with `id`, `tool`, `summary`, `view`, or `error` |
+        | `text` | [`ChatEvent`](#/components/schemas/ChatEvent) with a piece of the reply in `text` |
+        | `done` | `{"text": "<the full reply>"}`; the stream ends |
+        | `error` | `{"error": "<why there is no reply>"}`; the stream ends |
+
+        Problems found before the stream starts (token, conversation, daily
+        limit, question length) are ordinary problem responses.
+      security:
+        - chatToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              additionalProperties: false
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                  maxLength: 1000
+                  examples: ["How did my last two sessions compare?"]
+      responses:
+        "200":
+          description: An event stream that ends after `done` or `error`.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          description: The athlete's daily question or cost limit is reached; it resets at 00:00 UTC.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+        "500":
+          $ref: "#/components/responses/Internal"
+
+  /healthz:
+    get:
+      tags: [Operations]
+      operationId: liveness
+      summary: Liveness
+      description: The process is up. Never checks dependencies.
+      security: []
+      responses:
+        "200":
+          description: Alive.
+          content:
+            text/plain:
+              schema:
+                type: string
+                const: ok
+
+  /readyz:
+    get:
+      tags: [Operations]
+      operationId: readiness
+      summary: Readiness
+      description: This instance can serve traffic (the database answers).
+      security: []
+      responses:
+        "200":
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    const: ready
+        "503":
+          description: A dependency check failed; `errors` names it.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
+  /openapi.yaml:
+    get:
+      tags: [Operations]
+      operationId: openapi
+      summary: This description
+      security: []
+      responses:
+        "200":
+          description: The OpenAPI document.
+          content:
+            application/yaml:
+              schema:
+                type: string
+
+  /:
+    get:
+      tags: [Operations]
+      operationId: landing
+      summary: Landing page of the hosted demo
+      security: []
+      responses:
+        "200":
+          description: The page.
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /demo:
+    get:
+      tags: [Operations]
+      operationId: openDemo
+      summary: Open the demo session
+      description: |
+        Redirects to the demo session's watch page with fresh watch and chat
+        tokens, so the link never expires. Only on deployments that set a
+        demo session.
+      security: []
+      responses:
+        "303":
+          description: To the watch page.
+          headers:
+            Location:
+              schema:
+                type: string
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          description: The configured demo session cannot be opened.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
+components:
+  securitySchemes:
+    deviceKey:
+      type: http
+      scheme: bearer
+      description: |
+        A launch monitor's API key (`Authorization: Bearer <key>`). It belongs
+        to one athlete and reads only that athlete's data. Created with
+        `shotctl create-device`; only its SHA-256 hash is stored.
+    chatToken:
+      type: http
+      scheme: bearer
+      description: A signed chat token for one athlete, from `POST /v1/chat/token`.
+    watchToken:
+      type: apiKey
+      in: query
+      name: token
+      description: A signed, read-only token for one session, from `POST /v1/sessions/{id}/watch-token`.
+
+  parameters:
+    SessionID:
+      name: id
+      in: path
+      required: true
+      description: Session id. Another athlete's session is 404, as if it did not exist.
+      schema:
+        type: string
+        format: uuid
+    ConversationID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: Makes a retry return the first response instead of acting twice.
+      schema:
+        type: string
+        maxLength: 255
+    IdempotencyKeyRequired:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Required here, since devices retry shots on flaky networks.
+      schema:
+        type: string
+        maxLength: 255
+
+  headers:
+    IdempotentReplayed:
+      description: "`true` when this is the stored response to an earlier request with the same key."
+      schema:
+        type: string
+        const: "true"
+
+  responses:
+    BadRequest:
+      description: Malformed request (bad JSON, unknown field, bad cursor, missing key).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unauthorized:
+      description: Missing, invalid or expired credentials.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotFound:
+      description: No such resource for this caller.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    KeyReused:
+      description: The Idempotency-Key was used for a different request.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    TooLarge:
+      description: Body over 1 MiB.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Internal:
+      description: Unexpected server error; details are in the logs under the request id.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+
+  schemas:
+    Problem:
+      type: object
+      description: RFC 9457 problem details.
+      required: [title, status]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        errors:
+          type: object
+          description: Field → message, for validation errors.
+          additionalProperties:
+            type: string
+
+    Club:
+      type: string
+      enum: [dr, 3w, 5w, hy, 3i, 4i, 5i, 6i, 7i, 8i, 9i, pw, gw, sw, lw]
+
+    Session:
+      type: object
+      required: [id, athlete_id, device_id, status, started_at, closed_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        athlete_id:
+          type: string
+          format: uuid
+        device_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [open, closed]
+        started_at:
+          type: string
+          format: date-time
+        closed_at:
+          type: [string, "null"]
+          format: date-time
+
+    ShotRequest:
+      type: object
+      description: A shot as the device measured it. Speeds in mph.
+      additionalProperties: false
+      required: [seq, club, ball_speed_mph, launch_angle_deg, launch_direction_deg, spin_rpm, spin_axis_deg, captured_at]
+      properties:
+        seq:
+          type: integer
+          minimum: 1
+          description: Position in the session; unique per session.
+        club:
+          $ref: "#/components/schemas/Club"
+        ball_speed_mph:
+          type: number
+          minimum: 5
+          maximum: 250
+        club_speed_mph:
+          type: number
+          minimum: 5
+          maximum: 160
+          description: Not every device measures it.
+        launch_angle_deg:
+          type: number
+          minimum: -20
+          maximum: 80
+        launch_direction_deg:
+          type: number
+          minimum: -45
+          maximum: 45
+          description: Negative is left of the target line.
+        spin_rpm:
+          type: number
+          minimum: 0
+          maximum: 15000
+        spin_axis_deg:
+          type: number
+          minimum: -90
+          maximum: 90
+        captured_at:
+          type: string
+          format: date-time
+          description: When the shot was hit; at most five minutes in the future.
+      example:
+        seq: 1
+        club: 7i
+        ball_speed_mph: 120.5
+        club_speed_mph: 87
+        launch_angle_deg: 16.3
+        launch_direction_deg: -1.2
+        spin_rpm: 6900
+        spin_axis_deg: 3.5
+        captured_at: "2026-12-03T10:15:02Z"
+
+    RecordedShot:
+      type: object
+      description: The shot as stored, in SI units, before any metrics.
+      required: [id, session_id, athlete_id, seq, club, ball_speed_mps, club_speed_mps, launch_angle_deg, launch_direction_deg, spin_rpm, spin_axis_deg, captured_at, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        athlete_id:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+        club:
+          $ref: "#/components/schemas/Club"
+        ball_speed_mps:
+          type: number
+        club_speed_mps:
+          type: [number, "null"]
+        launch_angle_deg:
+          type: number
+        launch_direction_deg:
+          type: number
+        spin_rpm:
+          type: number
+        spin_axis_deg:
+          type: number
+        captured_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    Shot:
+      type: object
+      description: A shot with its flight metrics, once computed.
+      required: [id, seq, club, ball_speed_mps, club_speed_mps, launch_angle_deg, launch_direction_deg, spin_rpm, spin_axis_deg, captured_at, metrics]
+      properties:
+        id:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+        club:
+          $ref: "#/components/schemas/Club"
+        ball_speed_mps:
+          type: number
+        club_speed_mps:
+          type: [number, "null"]
+        launch_angle_deg:
+          type: number
+        launch_direction_deg:
+          type: number
+        spin_rpm:
+          type: number
+        spin_axis_deg:
+          type: number
+        captured_at:
+          type: string
+          format: date-time
+        metrics:
+          description: "`null` until the processor has computed the flight."
+          oneOf:
+            - $ref: "#/components/schemas/Metrics"
+            - type: "null"
+
+    Metrics:
+      type: object
+      description: What the flight model derived (drag and Magnus lift, RK4).
+      required: [carry_m, total_m, apex_m, lateral_m, flight_time_s, smash_factor]
+      properties:
+        carry_m:
+          type: number
+        total_m:
+          type: number
+          description: Carry plus roll.
+        apex_m:
+          type: number
+          description: Peak height.
+        lateral_m:
+          type: number
+          description: Offline distance; negative is left.
+        flight_time_s:
+          type: number
+        smash_factor:
+          type: [number, "null"]
+          description: Ball speed / club speed; null without a club speed.
+
+    ShotPage:
+      type: object
+      required: [shots]
+      properties:
+        shots:
+          type: array
+          items:
+            $ref: "#/components/schemas/Shot"
+        next_cursor:
+          type: string
+          description: Absent on the last page.
+
+    Distribution:
+      type: object
+      required: [avg, p10, p50, p90, best]
+      properties:
+        avg:
+          type: number
+        p10:
+          type: number
+        p50:
+          type: number
+        p90:
+          type: number
+        best:
+          type: number
+          description: Personal record.
+
+    ClubStats:
+      type: object
+      required: [club, shots, carry_m, total_avg_m, apex_avg_m, lateral_avg_m, lateral_stddev_m, ball_speed_mps, smash_avg]
+      properties:
+        club:
+          $ref: "#/components/schemas/Club"
+        shots:
+          type: integer
+        carry_m:
+          $ref: "#/components/schemas/Distribution"
+        total_avg_m:
+          type: number
+        apex_avg_m:
+          type: number
+        lateral_avg_m:
+          type: number
+        lateral_stddev_m:
+          type: [number, "null"]
+          description: Null with fewer than two shots.
+        ball_speed_mps:
+          type: object
+          required: [avg, best]
+          properties:
+            avg:
+              type: number
+            best:
+              type: number
+        smash_avg:
+          type: [number, "null"]
+          description: Null when no shot with this club had a club speed.
+
+    Coaching:
+      type: object
+      description: |
+        `pending` until the session is closed and coached, then `ready`, or
+        `skipped` when the session was too short to coach.
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [pending, ready, skipped]
+        summary:
+          $ref: "#/components/schemas/CoachingSummary"
+        model:
+          type: string
+        prompt_version:
+          type: string
+
+    CoachingSummary:
+      type: object
+      required: [headline, strengths, focus]
+      properties:
+        headline:
+          type: string
+        strengths:
+          type: array
+          items:
+            type: object
+            required: [club, note]
+            properties:
+              club:
+                $ref: "#/components/schemas/Club"
+              note:
+                type: string
+        focus:
+          type: array
+          items:
+            type: object
+            required: [club, issue, drill]
+            properties:
+              club:
+                $ref: "#/components/schemas/Club"
+              issue:
+                type: string
+              drill:
+                type: string
+
+    StreamReady:
+      type: object
+      required: [shots]
+      properties:
+        shots:
+          type: integer
+          description: Shots sent in the catch-up.
+
+    Token:
+      type: object
+      required: [token, expires_at]
+      properties:
+        token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+
+    ChatMessage:
+      type: object
+      required: [role]
+      properties:
+        role:
+          type: string
+          enum: [user, assistant]
+        text:
+          type: string
+        tools:
+          type: array
+          description: The tools an assistant message called.
+          items:
+            type: object
+            required: [name]
+            properties:
+              name:
+                $ref: "#/components/schemas/ToolName"
+              args:
+                type: object
+              summary:
+                type: string
+                examples: ["3 sessions"]
+              view:
+                $ref: "#/components/schemas/ToolView"
+              failed:
+                type: boolean
+
+    ChatEvent:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [text, tool_start, tool_end]
+        text:
+          type: string
+        id:
+          type: string
+          description: Ties a `tool_end` to its `tool_start`.
+        tool:
+          $ref: "#/components/schemas/ToolName"
+        args:
+          type: object
+        summary:
+          type: string
+        view:
+          $ref: "#/components/schemas/ToolView"
+        error:
+          type: string
+
+    ToolName:
+      type: string
+      enum: [list_sessions, get_session_summary, get_club_stats, compare_sessions, get_shots]
+
+    ToolView:
+      type: object
+      description: |
+        What a tool found, drawn under the answer: the numbers on screen
+        come from here, not from the model's text. One array is set,
+        matching `kind`. Distances in yards, speeds in mph, as golfers read
+        them. The element shapes follow the chat page and may change.
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [sessions, clubs, compare, shots]
+        sessions:
+          type: array
+          items:
+            type: object
+        clubs:
+          type: array
+          items:
+            type: object
+        compare:
+          type: array
+          items:
+            type: object
+        shots:
+          type: array
+          items:
+            type: object
+        a:
+          type: object
+          description: "compare: the first session."
+          properties:
+            id:
+              type: string
+              format: uuid
+        b:
+          type: object
+          description: "compare: the second session."
+          properties:
+            id:
+              type: string
+              format: uuid
