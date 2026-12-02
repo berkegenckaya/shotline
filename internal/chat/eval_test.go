@@ -54,6 +54,7 @@ func TestEval(t *testing.T) {
 		tools    []string // at least one of these must be called
 		quotes   []string // every one must appear in the answer
 		never    []string // none may appear
+		maxChars int      // if set, the answer must not be longer
 	}{
 		{
 			question: "How far do I carry my 7 iron on average, over all my sessions?",
@@ -64,6 +65,12 @@ func TestEval(t *testing.T) {
 			question: "Did my driver get longer in my latest session compared with the one before?",
 			tools:    []string{"compare_sessions", "get_club_stats"},
 			quotes:   []string{"230", "240"},
+		},
+		{
+			// The page draws the shots; the answer should not read them out.
+			question: "Show me my 7 iron shots from my latest session.",
+			tools:    []string{"get_shots"},
+			maxChars: 300,
 		},
 		{
 			question: "Which way does my driver miss, left or right, in my latest session?",
@@ -111,6 +118,9 @@ func TestEval(t *testing.T) {
 			}
 			if strings.Contains(answer, "**") {
 				t.Errorf("answer uses Markdown, which the page shows as raw symbols")
+			}
+			if n := len([]rune(answer)); tc.maxChars > 0 && n > tc.maxChars {
+				t.Errorf("answer is %d characters, want at most %d: the page draws the data", n, tc.maxChars)
 			}
 			for _, n := range tc.never {
 				if strings.Contains(answer, n) {
