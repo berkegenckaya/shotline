@@ -10,6 +10,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/berkegenckaya/shotline/internal/coach"
 	"github.com/berkegenckaya/shotline/internal/events"
@@ -76,15 +80,7 @@ func (s *Sessions) Handle(ctx context.Context, data []byte) error {
 		return s.save(ctx, evt, in, "skipped", nil)
 	}
 
-	callCtx, cancel := context.WithTimeout(ctx, s.Timeout)
-	res, err := s.coach.Summarize(callCtx, in)
-	cancel()
-	// Log usage even when the call failed: a failed call can still cost.
-	s.log.Info("coach call",
-		"session_id", evt.SessionID, "model", res.Model, "prompt_version", res.PromptVersion,
-		"input_tokens", res.Usage.InputTokens, "output_tokens", res.Usage.OutputTokens,
-		"cost_usd", res.Usage.CostUSD, "price_known", res.Usage.PriceKnown,
-		"latency_ms", res.Usage.Latency.Milliseconds(), "ok", err == nil)
+	res, err := s.summarize(ctx, evt, in)
 	switch {
 	case errors.Is(err, coach.ErrRefused):
 		return fmt.Errorf("%w: %w", ErrPermanent, err)
@@ -95,6 +91,42 @@ func (s *Sessions) Handle(ctx context.Context, data []byte) error {
 		return err // a new attempt may well produce valid output
 	}
 	return s.save(ctx, evt, in, "ready", &res)
+}
+
+// summarize calls the coach in a span of its own, and logs and traces
+// what the call used even when it failed: a failed call can still cost.
+func (s *Sessions) summarize(ctx context.Context, evt events.SessionClosed, in coach.Input) (_ coach.Result, err error) {
+	ctx, span := otel.Tracer("github.com/berkegenckaya/shotline/internal/processor").Start(ctx, "coach summarize",
+		trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(
+			attribute.String("gen_ai.operation.name", "chat"),
+			attribute.String("session.id", evt.SessionID.String()),
+		))
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
+		span.End()
+	}()
+
+	ctx, cancel := context.WithTimeout(ctx, s.Timeout)
+	defer cancel()
+	res, err := s.coach.Summarize(ctx, in)
+
+	span.SetAttributes(
+		attribute.String("gen_ai.response.model", res.Model),
+		attribute.String("coach.prompt_version", res.PromptVersion),
+		attribute.Int64("gen_ai.usage.input_tokens", res.Usage.InputTokens),
+		attribute.Int64("gen_ai.usage.output_tokens", res.Usage.OutputTokens),
+		attribute.Float64("gen_ai.usage.cost_usd", res.Usage.CostUSD),
+	)
+	s.log.InfoContext(ctx, "coach call",
+		"session_id", evt.SessionID, "model", res.Model, "prompt_version", res.PromptVersion,
+		"input_tokens", res.Usage.InputTokens, "output_tokens", res.Usage.OutputTokens,
+		"cost_usd", res.Usage.CostUSD, "price_known", res.Usage.PriceKnown,
+		"latency_ms", res.Usage.Latency.Milliseconds(), "ok", err == nil)
+	return res, err
 }
 
 // input loads this session's per-club numbers, and the same clubs from the
