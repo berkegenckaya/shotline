@@ -23,20 +23,14 @@ about 160 ms (p95 about 250 ms, 134 shots).*
 - **Watch live.** A short-lived, read-only link streams a session over
   Server-Sent Events to a page that shows each ball landing.
 
+![The shot log on the watch page filling in live, ten shots per page](docs/img/shot-log.gif)
+
+*Below the range, the shot log fills in as shots are processed. It pages
+ten at a time and stays put while you read an older page.*
+
 ## Architecture
 
-```mermaid
-flowchart LR
-  device[Launch monitor] -->|HTTPS + API key| api[ingest-api]
-  api -->|one transaction: shot + outbox row| pg[(PostgreSQL)]
-  relay[outbox relay] -->|polls| pg
-  relay -->|publish, ordered per session| ps[[Pub/Sub: shots.recorded]]
-  ps --> proc[processor: flight model]
-  proc -->|metrics + NOTIFY| pg
-  ps -.->|after 5 failures| dlq[[dead-letter topic]]
-  pg -->|LISTEN| hub[live hub in ingest-api]
-  hub -->|SSE| browser[Watch page]
-```
+![Architecture: devices post shots to ingest-api, which writes the shot and an outbox row in one transaction; the processor relays outbox rows to Pub/Sub, computes flight metrics and NOTIFYs Postgres; the live hub LISTENs and streams to watch pages over SSE; messages that fail five times go to a dead-letter topic.](docs/img/architecture.svg)
 
 Two services: `ingest-api` (HTTP, read side and live streams) and
 `processor` (outbox relay and event consumers). They share PostgreSQL and
