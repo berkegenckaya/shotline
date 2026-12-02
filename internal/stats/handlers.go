@@ -29,6 +29,31 @@ func (h *Handler) Register(mux *http.ServeMux, finder auth.DeviceFinder) {
 	authed := auth.Middleware(finder)
 	mux.Handle("GET /v1/sessions/{id}/shots", authed(http.HandlerFunc(h.listShots)))
 	mux.Handle("GET /v1/athletes/{id}/stats", authed(http.HandlerFunc(h.clubStats)))
+	mux.Handle("GET /v1/sessions/{id}/summary", authed(http.HandlerFunc(h.coaching)))
+}
+
+func (h *Handler) coaching(w http.ResponseWriter, r *http.Request) {
+	dev, ok := auth.FromContext(r.Context())
+	if !ok {
+		httpx.Error(w, r, http.StatusUnauthorized, "not authenticated")
+		return
+	}
+	sessionID, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		httpx.Error(w, r, http.StatusNotFound, ErrSessionNotFound.Error())
+		return
+	}
+	c, err := h.svc.Coaching(r.Context(), dev.AthleteID, sessionID)
+	switch {
+	case errors.Is(err, ErrSessionNotFound):
+		httpx.Error(w, r, http.StatusNotFound, err.Error())
+	case err != nil:
+		h.log.ErrorContext(r.Context(), "coaching failed", "err", err,
+			"request_id", httpx.RequestID(r.Context()))
+		httpx.Error(w, r, http.StatusInternalServerError, "internal error")
+	default:
+		httpx.WriteJSON(w, http.StatusOK, c)
+	}
 }
 
 func (h *Handler) listShots(w http.ResponseWriter, r *http.Request) {

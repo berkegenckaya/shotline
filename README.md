@@ -81,6 +81,7 @@ make demo DEMO_ARGS="-shots 60 -interval 1s -clubs pw,9i,7i,5i,3w,dr"
 | `POST /v1/sessions/{id}/close` | device key | Close a session |
 | `GET /v1/sessions/{id}/shots?cursor=&limit=` | device key | Shots with metrics, paginated |
 | `GET /v1/athletes/{id}/stats?club=` | device key | Per-club stats |
+| `GET /v1/sessions/{id}/summary` | device key | Coaching summary once the session is closed |
 | `POST /v1/sessions/{id}/watch-token` | device key | Issue a watch link |
 | `GET /v1/sessions/{id}/live?token=` | watch token | Server-Sent Events stream |
 | `GET /watch/{id}?token=` | watch token | Live session page |
