@@ -48,7 +48,7 @@ func NewHandler(agent *Agent, store *Store, tokens *auth.Tokens, daily DailyLimi
 }
 
 // Register mounts the chat routes.
-func (h *Handler) Register(mux *http.ServeMux, finder auth.DeviceFinder) {
+func (h *Handler) Register(mux httpx.Router, finder auth.DeviceFinder) {
 	mux.Handle("POST /v1/chat/token", auth.Middleware(finder)(http.HandlerFunc(h.issueToken)))
 	mux.HandleFunc("POST /v1/chat/conversations", h.withAthlete(h.create))
 	mux.HandleFunc("GET /v1/chat/conversations/{id}", h.withAthlete(h.history))

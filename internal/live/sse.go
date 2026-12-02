@@ -50,7 +50,7 @@ var watchPage []byte
 
 // Register mounts the live routes. Issuing a watch token needs a device
 // key; watching needs only the token.
-func (h *Handler) Register(mux *http.ServeMux, finder auth.DeviceFinder) {
+func (h *Handler) Register(mux httpx.Router, finder auth.DeviceFinder) {
 	mux.Handle("POST /v1/sessions/{id}/watch-token", auth.Middleware(finder)(http.HandlerFunc(h.issueToken)))
 	mux.HandleFunc("GET /v1/sessions/{id}/live", h.stream)
 	mux.HandleFunc("GET /watch/{id}", h.page)

@@ -25,7 +25,7 @@ func NewHandler(svc *Service, log *slog.Logger) *Handler {
 
 // Register mounts the read routes on mux. Callers authenticate with their
 // device key and only see their own athlete's data.
-func (h *Handler) Register(mux *http.ServeMux, finder auth.DeviceFinder) {
+func (h *Handler) Register(mux httpx.Router, finder auth.DeviceFinder) {
 	authed := auth.Middleware(finder)
 	mux.Handle("GET /v1/sessions/{id}/shots", authed(http.HandlerFunc(h.listShots)))
 	mux.Handle("GET /v1/athletes/{id}/stats", authed(http.HandlerFunc(h.clubStats)))

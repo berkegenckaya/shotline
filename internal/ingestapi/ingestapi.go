@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/openai/openai-go/v3"
 	"golang.org/x/sync/errgroup"
 
@@ -69,11 +70,6 @@ func Run() error {
 	}
 	defer db.Close()
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", httpx.Liveness)
-	mux.Handle("GET /readyz", httpx.Readiness(map[string]httpx.Check{
-		"postgres": db.Ping,
-	}))
 	secret := []byte(cfg.LiveTokenSecret)
 	if len(secret) == 0 {
 		// Fine on a laptop. With several instances each would reject the
@@ -91,20 +87,6 @@ func Run() error {
 	if err != nil {
 		return err
 	}
-
-	ingestSvc := ingest.NewService(db)
-	statsSvc := stats.NewService(db)
-	hub := live.NewHub(log, live.DefaultBuffer)
-	ingest.NewHandler(ingestSvc, log).Register(mux)
-	stats.NewHandler(statsSvc, log).Register(mux, ingestSvc)
-	watchTokens := auth.NewTokens(auth.PurposeWatch, secret, time.Hour)
-	live.NewHandler(hub, statsSvc, watchTokens, log, ctx.Done()).Register(mux, ingestSvc)
-	agent := chat.NewAgent(chatModel, chat.NewTools(statsSvc), chat.DefaultLimits(), log)
-	// Same secret as watch tokens: the purpose in each signature keeps the
-	// two kinds apart.
-	chatTokens := auth.NewTokens(auth.PurposeChat, secret, time.Hour)
-	chat.NewHandler(agent, chat.NewStore(db), chatTokens, daily, log).Register(mux, ingestSvc)
-
 	demoSession, ok, err := demo.SessionFromEnv()
 	if err != nil {
 		return err
@@ -113,8 +95,13 @@ func Run() error {
 	if ok {
 		demoPtr = &demoSession
 	}
-	demo.NewHandler(statsSvc, watchTokens, chatTokens, demoPtr, log).Register(mux)
-	mux.HandleFunc("/", httpx.NotFound)
+
+	hub := live.NewHub(log, live.DefaultBuffer)
+	mux := http.NewServeMux()
+	register(mux, deps{
+		db: db, hub: hub, secret: secret, chatModel: chatModel, daily: daily,
+		demo: demoPtr, done: ctx.Done(), log: log,
+	})
 
 	handler := httpx.Chain(httpx.NameSpanByRoute(mux),
 		httpx.Trace(cfg.ServiceName),
@@ -186,4 +173,39 @@ func chatDailyLimits() (chat.DailyLimits, error) {
 		l.CostUSD = f
 	}
 	return l, nil
+}
+
+// deps is what the routes are built from.
+type deps struct {
+	db        *pgxpool.Pool
+	hub       *live.Hub
+	secret    []byte // signs watch and chat tokens
+	chatModel chat.Model
+	daily     chat.DailyLimits
+	demo      *demo.Session // nil: no demo configured
+	done      <-chan struct{}
+	log       *slog.Logger
+}
+
+// register mounts every route of the service on r. The routes are
+// described in api/openapi.yaml; a test keeps the two in step.
+func register(r httpx.Router, d deps) {
+	r.HandleFunc("GET /healthz", httpx.Liveness)
+	r.Handle("GET /readyz", httpx.Readiness(map[string]httpx.Check{
+		"postgres": d.db.Ping,
+	}))
+
+	ingestSvc := ingest.NewService(d.db)
+	statsSvc := stats.NewService(d.db)
+	ingest.NewHandler(ingestSvc, d.log).Register(r)
+	stats.NewHandler(statsSvc, d.log).Register(r, ingestSvc)
+	watchTokens := auth.NewTokens(auth.PurposeWatch, d.secret, time.Hour)
+	live.NewHandler(d.hub, statsSvc, watchTokens, d.log, d.done).Register(r, ingestSvc)
+	agent := chat.NewAgent(d.chatModel, chat.NewTools(statsSvc), chat.DefaultLimits(), d.log)
+	// Same secret as watch tokens: the purpose in each signature keeps the
+	// two kinds apart.
+	chatTokens := auth.NewTokens(auth.PurposeChat, d.secret, time.Hour)
+	chat.NewHandler(agent, chat.NewStore(d.db), chatTokens, d.daily, d.log).Register(r, ingestSvc)
+	demo.NewHandler(statsSvc, watchTokens, chatTokens, d.demo, d.log).Register(r)
+	r.HandleFunc("/", httpx.NotFound)
 }
