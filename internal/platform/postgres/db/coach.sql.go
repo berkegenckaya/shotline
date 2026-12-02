@@ -27,7 +27,7 @@ FROM shots s
 JOIN shot_metrics m ON m.shot_id = s.id
 WHERE s.athlete_id = $1
   AND (s.session_id = $2) = $3::boolean
-  AND (cardinality($4::text[]) = 0 OR s.club = ANY($4::text[]))
+  AND (coalesce(cardinality($4::text[]), 0) = 0 OR s.club = ANY($4::text[]))
 GROUP BY s.club
 ORDER BY carry_avg DESC
 `
