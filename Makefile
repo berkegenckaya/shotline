@@ -20,7 +20,7 @@ export SDKROOT ?= $(XCODE_SDK)
 endif
 endif
 
-.PHONY: up down migrate generate run-api run-processor device demo load replay-dlq test test-short eval lint fmt
+.PHONY: up down migrate generate run-api run-processor device demo load replay-dlq test test-short eval lint fmt demo-on demo-off demo-status
 
 up: ## start postgres, pubsub emulator and jaeger, and apply migrations
 	docker compose up -d --wait postgres
@@ -70,3 +70,15 @@ fmt:
 
 eval: ## coach chat eval against the real model (costs money; needs OPENAI_API_KEY)
 	SHOTLINE_EVAL=1 go test -count=1 -run TestEval -v ./internal/chat
+
+# The hosted demo (ADR 0017). Its processor runs on free hours that last
+# about half a month, so it is on only while the demo is in use. While it is
+# off, pages and stored sessions still work; new shots wait in the outbox.
+demo-on: ## hosted demo: start the processor (needs the Vercel CLI, logged in and linked)
+	vercel daemons scale processor fra1=1
+
+demo-off: ## hosted demo: stop the processor
+	vercel daemons scale processor fra1=0
+
+demo-status: ## hosted demo: is the processor running?
+	vercel daemons inspect processor
