@@ -15,9 +15,9 @@ import (
 
 // PromptVersion names the system prompt. Like the coaching summary's, a
 // change is a new file and a new version.
-const PromptVersion = "chat-v1"
+const PromptVersion = "chat-v2"
 
-//go:embed prompts/v1.md
+//go:embed prompts/v2.md
 var systemPrompt string
 
 // Model is one call to a language model: it reads the conversation and

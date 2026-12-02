@@ -109,6 +109,9 @@ func TestEval(t *testing.T) {
 					t.Errorf("answer does not quote %q", q)
 				}
 			}
+			if strings.Contains(answer, "**") {
+				t.Errorf("answer uses Markdown, which the page shows as raw symbols")
+			}
 			for _, n := range tc.never {
 				if strings.Contains(answer, n) {
 					t.Errorf("answer contains %q, which belongs to another athlete", n)
