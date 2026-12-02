@@ -58,7 +58,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
-	log := telemetry.NewLogger(os.Stdout, cfg.ServiceName, cfg.LogLevel)
+	log := telemetry.NewLogger(os.Stdout, cfg.ServiceName, cfg.GCPProjectID, cfg.LogLevel)
 
 	shutdownTracing, err := telemetry.SetupTracing(ctx, cfg.ServiceName)
 	if err != nil {
