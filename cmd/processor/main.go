@@ -118,7 +118,7 @@ func run() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", httpx.Liveness)
 	mux.Handle("GET /readyz", httpx.Readiness(map[string]httpx.Check{"postgres": pool.Ping}))
-	srv := httpx.NewServer(cfg.HTTPAddr, httpx.Chain(mux, httpx.Recover(log)))
+	srv := httpx.NewServer(cfg.HTTPAddr, httpx.Chain(httpx.NameSpanByRoute(mux), httpx.Trace(cfg.ServiceName), httpx.Recover(log)))
 
 	// errgroup runs each function in its own goroutine. If one returns an
 	// error, gctx is cancelled so the others stop too; Wait returns the

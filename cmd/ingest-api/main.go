@@ -107,7 +107,8 @@ func run() error {
 	chat.NewHandler(agent, chat.NewStore(db), chatTokens, daily, log).Register(mux, ingestSvc)
 	mux.HandleFunc("/", httpx.NotFound)
 
-	handler := httpx.Chain(mux,
+	handler := httpx.Chain(httpx.NameSpanByRoute(mux),
+		httpx.Trace(cfg.ServiceName),
 		httpx.WithRequestID,
 		httpx.AccessLog(log),
 		httpx.Recover(log),
