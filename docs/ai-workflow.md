@@ -101,7 +101,7 @@ are the checks that caught real problems here:
 
 ## Where the AI was wrong
 
-The 13 entries in [ai-log.md](ai-log.md) fall into a few patterns, and each
+The entries in [ai-log.md](ai-log.md) fall into a few patterns, and each
 pattern is caught by a different kind of check:
 
 - **Confident domain errors.** A sign error in the physics produced
@@ -116,6 +116,11 @@ pattern is caught by a different kind of check:
 - **Over-reach.** An optimistic time estimate, a helper that nothing used,
   importing a whole package for one constant. *Caught by self-review and
   dependency checks.*
+- **Tests that pass for the wrong reason.** A test that a session with
+  too few shots is skipped passed while the query returned no shots at
+  all. *Caught by a neighbouring test; the skip test now asserts the
+  count it relies on.* A green test only proves something if it fails
+  when the code is wrong.
 - **Wrong explanations.** While teaching, the AI once gave the wrong reason
   why a channel was buffered. *Caught because a quiz answer prompted a
   re-check.* Being taught by the tool means its explanations need checking
@@ -124,18 +129,27 @@ pattern is caught by a different kind of check:
 All of them were caught before anything was pushed, but most would have
 passed a review that only read the diff.
 
-## AI in the product (planned)
+## AI in the product
 
-The next step adds a coaching summary when a session closes. It is designed
-around the same principles as the rest of the system:
+Closing a session produces coaching notes ([ADR 0014](adr/0014-ai-coaching-summary-runs-asynchronously.md)).
+They follow the same principles as the rest of the system:
 
-- **Asynchronous.** It runs as a consumer of the `sessions.closed` event,
-  so a slow or failing model never blocks a device.
-- **Validated.** Structured output is checked against a schema before it
-  is stored. Invalid output is retried, then dead-lettered like any other
-  poison message.
-- **Versioned.** The prompt version and the model are stored with every
-  summary.
-- **Measured.** Tokens, cost and latency are logged per call.
-- **Testable.** Tests use a deterministic fake model; the real one is only
-  called in a separate, opt-in check.
+- **Asynchronous.** A consumer of `sessions.closed` writes them, so a slow
+  or failing model never blocks a device.
+- **Untrusted until validated.** Strict structured output holds the answer
+  to a schema built for the session; our own validation then checks what a
+  schema cannot. Invalid output is retried, then dead-lettered.
+- **Versioned.** The prompt is a file with a version; the version and the
+  exact model snapshot are stored with every summary.
+- **Measured.** Tokens, cost and latency are stored and logged per call.
+  Prices are configuration; without them a cost is "unknown", never a
+  made-up zero.
+- **Replaceable.** The model sits behind an interface. The first version
+  used Claude; I then chose OpenAI, and the switch replaced one file and
+  its tests.
+- **Testable.** Tests run against a deterministic fake coach and a local
+  stand-in for the API, so they check the request and the parsing without
+  network or cost.
+
+Next is a coach chat: an agent that decides which of the athlete's data to
+look at, through read-only tools ([ADR 0015](adr/0015-coach-chat-agent-loop-hosted-in-the-service.md)).

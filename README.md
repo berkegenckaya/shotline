@@ -22,6 +22,10 @@ about 160 ms (p95 about 250 ms, 134 shots).*
   show averages, percentiles and dispersion.
 - **Watch live.** A short-lived, read-only link streams a session over
   Server-Sent Events to a page that shows each ball landing.
+- **Coach.** When a session closes, a language model writes short coaching
+  notes from the session's numbers. The output is held to a schema,
+  validated again on our side, and stored with its prompt version, model
+  and cost. Without an API key a rule-based fake coach is used.
 
 ![The shot log on the watch page filling in live, ten shots per page](docs/img/shot-log.gif)
 
@@ -48,6 +52,7 @@ talk through Pub/Sub, which runs as the official emulator locally.
 | One slow browser must not stall the others | One `LISTEN` connection fans out to per-session subscribers; a subscriber that falls behind is dropped and catches up on reconnect | [`internal/live/hub.go`](internal/live/hub.go) |
 | Browsers can't send auth headers on an event stream, and device keys can write | HMAC-signed watch tokens scoped to one session, valid for an hour | [`internal/live/token.go`](internal/live/token.go) |
 | Reconnects after retries or replays could miss late metrics | Every (re)connect resends the session, then streams; the client upserts by id | [`internal/live/sse.go`](internal/live/sse.go) |
+| Model output can be wrong, cut off or about clubs that were never hit | Strict structured output with a per-session schema, then our own validation for every coach; versioned prompt; model, tokens and cost stored per summary; the call runs outside any transaction | [`internal/coach`](internal/coach/coach.go), [`sessions.go`](internal/processor/sessions.go) |
 | Deploys must not hang on open streams | Streams end on shutdown; the server drains in-flight requests on SIGTERM | [`cmd/ingest-api`](cmd/ingest-api/main.go) |
 
 The stack is deliberately plain: the standard library's `net/http`,
@@ -65,6 +70,10 @@ make run-api         # terminal 1: ingest-api on :8080
 make run-processor   # terminal 2: relay + consumer on :8081
 make demo            # terminal 3: fake launch monitor; prints a watch link
 ```
+
+Coaching notes appear when the demo closes its session. They come from a
+rule-based fake coach unless the processor has `OPENAI_API_KEY` and
+`COACH_MODEL` set (see `.env.example`).
 
 Open the printed link to watch the session. To change what gets hit:
 
@@ -126,11 +135,11 @@ db/              migrations and sqlc queries
 ## Status
 
 Done: ingest, event pipeline with dead-lettering, flight model, read API,
-live streaming and the watch page.
+live streaming and the watch page, AI coaching summaries.
 
-Next: an AI coaching summary when a session closes, OpenTelemetry tracing
-across both services, CI with linting and load tests, then Terraform and a
-deployment to Cloud Run with Cloud SQL. The phases are in
+Next: a coach chat (an agent with read-only tools over the athlete's own
+data), OpenTelemetry tracing across both services, CI with linting and
+load tests, then Terraform and a deployment to Cloud Run with Cloud SQL. The phases are in
 [docs/plan.md](docs/plan.md), and every significant decision has an
 [ADR](docs/adr/README.md).
 
