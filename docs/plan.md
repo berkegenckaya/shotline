@@ -44,8 +44,8 @@ done properly, with tests for its failure paths.
 | 4 | Read side and live view | Shots with cursor pagination, per-club stats, LISTEN/NOTIFY hub, watch tokens, SSE, watch page, fake launch monitor | Done |
 | 5 | AI coaching summary | Summary when a session closes: asynchronous, strict structured output plus our own validation, versioned prompt, cost per call, shown live on the watch page, deterministic fake for tests ([ADR 0014](adr/0014-ai-coaching-summary-runs-asynchronously.md)) | Done |
 | 6 | Coach chat (agent) | Chat on the watch page; a tool-calling loop hosted in the service with read-only, athlete-scoped tools, step and cost limits, append-only history, streamed answers, scripted fake model for tests and an opt-in eval set ([ADR 0015](adr/0015-coach-chat-agent-loop-hosted-in-the-service.md)) | Done |
-| 7 | Observability and quality | OpenTelemetry traces carried across Pub/Sub, metrics, permanent errors sent straight to the dead-letter topic, CI (lint, race tests, build, AI review on pull requests), k6 load test with numbers in the README | Next |
-| 8 | Deployment | Container images, Terraform, Cloud Run and Cloud SQL, Secret Manager, budget alert; Kubernetes manifests checked in CI | Planned |
+| 7 | Observability and quality | OpenTelemetry traces carried across Pub/Sub, metrics, permanent errors sent straight to the dead-letter topic, CI (lint, race tests, build, AI review on pull requests), k6 load test with numbers in the README | Done |
+| 8 | Deployment | Container images, Terraform, Cloud Run and Cloud SQL, Secret Manager, budget alert; Kubernetes manifests checked in CI | Next |
 | 9 | Documentation | README, ADRs, AI workflow (done); OpenAPI spec and an architecture page (planned) | In progress |
 
 The minimum to show is phases 1 to 4 plus a basic deployment. Everything
@@ -59,6 +59,9 @@ the current load does not need them:
 - Partitioning `shots` by time.
 - Read replicas for the stats queries.
 - Exporting events to a warehouse for analytics.
+- Publishing a whole outbox batch before waiting on results. The relay
+  tops out near 100 messages a second, 30 to 40 times what a full range
+  sends ([load test](load-test.md)).
 - A separate worker pool in the processor. Pub/Sub flow control
   (`MaxOutstandingMessages`) bounds concurrency instead.
 

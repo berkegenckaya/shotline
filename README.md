@@ -188,8 +188,9 @@ pull request.
 
 `make load` runs a k6 load test: 50 launch monitors at once. Shot writes
 stay at 7.6 ms p95, and the first run found the real limit further back:
-the outbox relay tops out near 100 messages a second. The numbers and the
-planned fix are in [docs/load-test.md](docs/load-test.md).
+the outbox relay tops out near 100 messages a second, 30 to 40 times what
+a full range of real golfers sends. The numbers, and the fix kept for
+when it is needed, are in [docs/load-test.md](docs/load-test.md).
 
 ## Layout
 
@@ -221,9 +222,8 @@ Done: ingest, event pipeline with dead-lettering, flight model, read API,
 live streaming and the watch page, AI coaching summaries, coach chat,
 OpenTelemetry tracing, CI and a load test.
 
-Next: lift the relay's throughput limit the load test found, then
-Terraform and a deployment to Cloud Run with Cloud SQL, with metrics in
-Cloud Monitoring. The phases are in
+Next: Terraform and a deployment to Cloud Run with Cloud SQL, with
+metrics in Cloud Monitoring. The phases are in
 [docs/plan.md](docs/plan.md), and every significant decision has an
 [ADR](docs/adr/README.md).
 
