@@ -18,7 +18,7 @@ export SDKROOT ?= $(XCODE_SDK)
 endif
 endif
 
-.PHONY: up down migrate generate run-api run-processor device demo replay-dlq test test-short lint fmt
+.PHONY: up down migrate generate run-api run-processor device demo replay-dlq test test-short eval lint fmt
 
 up: ## start postgres + pubsub emulator and apply migrations
 	docker compose up -d --wait postgres
@@ -61,3 +61,6 @@ lint:
 
 fmt:
 	gofmt -w .
+
+eval: ## coach chat eval against the real model (costs money; needs OPENAI_API_KEY)
+	SHOTLINE_EVAL=1 go test -count=1 -run TestEval -v ./internal/chat
