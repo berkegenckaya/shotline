@@ -80,11 +80,16 @@ const (
 
 // Event is progress on an answer, for showing it live.
 type Event struct {
-	Kind  EventKind       `json:"kind"`
-	Text  string          `json:"text,omitempty"`
-	Tool  string          `json:"tool,omitempty"`
-	Args  json.RawMessage `json:"args,omitempty"`
-	Error string          `json:"error,omitempty"`
+	Kind EventKind `json:"kind"`
+	Text string    `json:"text,omitempty"`
+	// ID ties a tool_end to its tool_start; the same tool can run twice
+	// at once with different arguments.
+	ID   string          `json:"id,omitempty"`
+	Tool string          `json:"tool,omitempty"`
+	Args json.RawMessage `json:"args,omitempty"`
+	// Summary is what a finished tool found, in a few words ("3 sessions").
+	Summary string `json:"summary,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 // Agent answers an athlete's questions with a Model and Tools.
@@ -172,7 +177,7 @@ func (a *Agent) runTools(ctx context.Context, athleteID uuid.UUID, calls []ToolC
 		emit(e)
 	}
 	for _, c := range calls {
-		safeEmit(Event{Kind: EventToolStart, Tool: c.Name, Args: c.Args})
+		safeEmit(Event{Kind: EventToolStart, ID: c.ID, Tool: c.Name, Args: c.Args})
 	}
 
 	results := make([]Message, len(calls))
@@ -183,9 +188,11 @@ func (a *Agent) runTools(ctx context.Context, athleteID uuid.UUID, calls []ToolC
 			toolCtx, cancel := context.WithTimeout(ctx, a.limits.ToolTimeout)
 			defer cancel()
 			out, err := a.tools.Run(toolCtx, athleteID, c)
-			end := Event{Kind: EventToolEnd, Tool: c.Name}
+			end := Event{Kind: EventToolEnd, ID: c.ID, Tool: c.Name}
 			if err != nil {
 				out, end.Error = a.toolFailure(ctx, c, err)
+			} else {
+				end.Summary = Summarize(c.Name, out)
 			}
 			results[i] = Message{Role: RoleTool, ToolCallID: c.ID, Text: out}
 			safeEmit(end)

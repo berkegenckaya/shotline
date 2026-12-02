@@ -91,11 +91,19 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request, athlete uuid.UU
 }
 
 // visible is a message as the chat page shows it: what was said, and
-// which tools a reply used. Tool results stay on the server.
+// which tools a reply used with what they found. Tool results themselves
+// stay on the server.
 type visible struct {
-	Role  Role     `json:"role"`
-	Text  string   `json:"text,omitempty"`
-	Tools []string `json:"tools,omitempty"`
+	Role  Role          `json:"role"`
+	Text  string        `json:"text,omitempty"`
+	Tools []visibleTool `json:"tools,omitempty"`
+}
+
+type visibleTool struct {
+	Name    string          `json:"name"`
+	Args    json.RawMessage `json:"args,omitempty"`
+	Summary string          `json:"summary,omitempty"`
+	Failed  bool            `json:"failed,omitempty"`
 }
 
 func (h *Handler) history(w http.ResponseWriter, r *http.Request, athlete uuid.UUID) {
@@ -112,6 +120,12 @@ func (h *Handler) history(w http.ResponseWriter, r *http.Request, athlete uuid.U
 		h.internal(w, r, "load conversation", err)
 		return
 	}
+	results := map[string]string{} // tool call id -> result
+	for _, m := range msgs {
+		if m.Role == RoleTool {
+			results[m.ToolCallID] = m.Text
+		}
+	}
 	out := make([]visible, 0, len(msgs))
 	for _, m := range msgs {
 		if m.Role == RoleTool {
@@ -119,7 +133,11 @@ func (h *Handler) history(w http.ResponseWriter, r *http.Request, athlete uuid.U
 		}
 		v := visible{Role: m.Role, Text: m.Text}
 		for _, c := range m.ToolCalls {
-			v.Tools = append(v.Tools, c.Name)
+			res := results[c.ID]
+			v.Tools = append(v.Tools, visibleTool{
+				Name: c.Name, Args: c.Args, Summary: Summarize(c.Name, res),
+				Failed: strings.HasPrefix(res, `{"error"`),
+			})
 		}
 		out = append(out, v)
 	}

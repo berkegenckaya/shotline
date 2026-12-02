@@ -167,6 +167,10 @@ func TestAgentRunsToolsAndFeedsResultsBack(t *testing.T) {
 			started++
 		case chat.EventToolEnd:
 			ended++
+			want := map[string]string{"a": "1 session", "b": "1 club, 40 shots"}[e.ID]
+			if e.Summary != want {
+				t.Errorf("tool_end %s summary = %q, want %q", e.ID, e.Summary, want)
+			}
 		}
 	}
 	if started != 2 || ended != 2 {

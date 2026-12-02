@@ -234,3 +234,22 @@ func TestToolSpecsAreStrict(t *testing.T) {
 		}
 	}
 }
+
+func TestSummarize(t *testing.T) {
+	for _, tc := range []struct{ tool, result, want string }{
+		{"list_sessions", `{"sessions":[{},{},{}]}`, "3 sessions"},
+		{"list_sessions", `{"sessions":[]}`, "no sessions"},
+		{"get_club_stats", `{"clubs":[{"shots":10},{"shots":1}]}`, "2 clubs, 11 shots"},
+		{"get_club_stats", `{"clubs":[]}`, "no shots yet"},
+		{"compare_sessions", `{"session_a":{"clubs":[{}]},"session_b":{"clubs":[]}}`, "1 club side by side"},
+		{"get_shots", `{"shots":[{}],"truncated":false}`, "1 shot"},
+		{"get_shots", `{"shots":[{},{}],"truncated":true}`, "first 2 shots"},
+		{"get_session_summary", `{"status":"ready","summary":{}}`, "notes found"},
+		{"get_shots", `{"error":"session x not found"}`, ""},
+		{"get_shots", `not json`, ""},
+	} {
+		if got := chat.Summarize(tc.tool, tc.result); got != tc.want {
+			t.Errorf("Summarize(%s, %s) = %q, want %q", tc.tool, tc.result, got, tc.want)
+		}
+	}
+}

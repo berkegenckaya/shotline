@@ -487,3 +487,67 @@ func (t *Tools) shots(ctx context.Context, athleteID uuid.UUID, raw json.RawMess
 func yd(m float64) float64 { return round1(units.MetresToYards(m)) }
 
 func round1(v float64) float64 { return math.Round(v*10) / 10 }
+
+// Summarize describes a tool's result in a few words, for showing a tool
+// call to the athlete. It returns "" for results it cannot read, such as
+// errors, which are shown separately.
+func Summarize(tool, result string) string {
+	var r struct {
+		Sessions  []json.RawMessage     `json:"sessions"`
+		Clubs     []struct{ Shots int } `json:"clubs"`
+		Shots     []json.RawMessage     `json:"shots"`
+		Truncated bool                  `json:"truncated"`
+		Status    string                `json:"status"`
+		SessionA  *struct {
+			Clubs []json.RawMessage `json:"clubs"`
+		} `json:"session_a"`
+		Error string `json:"error"`
+	}
+	if json.Unmarshal([]byte(result), &r) != nil || r.Error != "" {
+		return ""
+	}
+	count := func(n int, one, many string) string {
+		switch n {
+		case 0:
+			return "no " + many
+		case 1:
+			return "1 " + one
+		default:
+			return fmt.Sprintf("%d %s", n, many)
+		}
+	}
+	switch tool {
+	case "list_sessions":
+		return count(len(r.Sessions), "session", "sessions")
+	case "get_club_stats":
+		shots := 0
+		for _, c := range r.Clubs {
+			shots += c.Shots
+		}
+		if len(r.Clubs) == 0 {
+			return "no shots yet"
+		}
+		return count(len(r.Clubs), "club", "clubs") + ", " + count(shots, "shot", "shots")
+	case "compare_sessions":
+		if r.SessionA == nil {
+			return ""
+		}
+		return count(len(r.SessionA.Clubs), "club", "clubs") + " side by side"
+	case "get_shots":
+		s := count(len(r.Shots), "shot", "shots")
+		if r.Truncated {
+			s = "first " + s
+		}
+		return s
+	case "get_session_summary":
+		switch r.Status {
+		case "ready":
+			return "notes found"
+		case "skipped":
+			return "session too short for notes"
+		default:
+			return "no notes yet"
+		}
+	}
+	return ""
+}
