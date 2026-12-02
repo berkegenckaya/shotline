@@ -12,7 +12,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -23,7 +22,7 @@ import (
 	"syscall"
 
 	"cloud.google.com/go/pubsub/v2"
-	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/openai/openai-go/v3"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/berkegenckaya/shotline/internal/coach"
@@ -129,26 +128,44 @@ func run() error {
 	return g.Wait()
 }
 
-// newCoach picks the coach from COACH: "claude" or "fake". Unset, it is
-// "claude" when ANTHROPIC_API_KEY is set and "fake" otherwise, so the
-// project runs locally without a key. COACH_MODEL overrides the model.
+// newCoach picks the coach from COACH: "openai" or "fake". Unset, it is
+// "openai" when OPENAI_API_KEY is set and "fake" otherwise, so the project
+// runs locally without a key. The OpenAI coach needs COACH_MODEL; prices
+// (USD per million tokens) come from COACH_PRICE_IN and COACH_PRICE_OUT.
 func newCoach(log *slog.Logger) (coach.Coach, error) {
 	kind := os.Getenv("COACH")
 	if kind == "" {
 		kind = "fake"
-		if os.Getenv("ANTHROPIC_API_KEY") != "" {
-			kind = "claude"
+		if os.Getenv("OPENAI_API_KEY") != "" {
+			kind = "openai"
 		}
 	}
 	switch kind {
-	case "claude":
-		// The client reads ANTHROPIC_API_KEY, or a stored profile.
-		log.Info("coach", "kind", kind, "model", cmp.Or(os.Getenv("COACH_MODEL"), coach.DefaultModel))
-		return coach.NewClaude(anthropic.NewClient(), os.Getenv("COACH_MODEL")), nil
+	case "openai":
+		var price coach.Price
+		for env, dst := range map[string]*float64{"COACH_PRICE_IN": &price.InputPerM, "COACH_PRICE_OUT": &price.OutputPerM} {
+			if v := os.Getenv(env); v != "" {
+				f, err := strconv.ParseFloat(v, 64)
+				if err != nil || f < 0 {
+					return nil, fmt.Errorf("%s: want a non-negative number, got %q", env, v)
+				}
+				*dst = f
+			}
+		}
+		model := os.Getenv("COACH_MODEL")
+		c, err := coach.NewOpenAI(openai.NewClient(), model, price) // reads OPENAI_API_KEY
+		if err != nil {
+			return nil, fmt.Errorf("COACH=openai: %w (set COACH_MODEL)", err)
+		}
+		if price == (coach.Price{}) {
+			log.Warn("coach: COACH_PRICE_IN/OUT not set; call costs will be logged as unknown")
+		}
+		log.Info("coach", "kind", kind, "model", model)
+		return c, nil
 	case "fake":
-		log.Warn("coach: using the fake coach; set ANTHROPIC_API_KEY or COACH=claude for real summaries")
+		log.Warn("coach: using the fake coach; set OPENAI_API_KEY and COACH_MODEL for real summaries")
 		return coach.Fake{}, nil
 	default:
-		return nil, fmt.Errorf("COACH: unknown coach %q (want claude or fake)", kind)
+		return nil, fmt.Errorf("COACH: unknown coach %q (want openai or fake)", kind)
 	}
 }

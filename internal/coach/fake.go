@@ -43,7 +43,7 @@ func (Fake) Summarize(_ context.Context, in Input) (Result, error) {
 				Note: fmt.Sprintf("Your straightest club today: %.0f yd of spread.", yd(spread(best))),
 			}},
 			Focus: []Drill{{
-				Club: worst.Club,
+				Club:  worst.Club,
 				Issue: fmt.Sprintf("Your widest club today: %.0f yd of spread.", yd(spread(worst))),
 				Drill: "Lay an alignment stick on the target line and hit ten balls, " +
 					"counting how many finish within five yards of it.",
@@ -51,6 +51,7 @@ func (Fake) Summarize(_ context.Context, in Input) (Result, error) {
 		},
 		Model:         "fake",
 		PromptVersion: PromptVersion,
+		Usage:         Usage{PriceKnown: true}, // it really is free
 	}, nil
 }
 

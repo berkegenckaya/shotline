@@ -94,6 +94,7 @@ type Usage struct {
 	InputTokens  int64
 	OutputTokens int64
 	CostUSD      float64
+	PriceKnown   bool // false: CostUSD is 0 because no price was configured
 	Latency      time.Duration
 }
 

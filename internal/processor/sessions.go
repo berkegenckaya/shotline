@@ -83,7 +83,7 @@ func (s *Sessions) Handle(ctx context.Context, data []byte) error {
 	s.log.Info("coach call",
 		"session_id", evt.SessionID, "model", res.Model, "prompt_version", res.PromptVersion,
 		"input_tokens", res.Usage.InputTokens, "output_tokens", res.Usage.OutputTokens,
-		"cost_usd", res.Usage.CostUSD, "price_known", coach.PriceKnown(res.Model) || res.Model == "fake",
+		"cost_usd", res.Usage.CostUSD, "price_known", res.Usage.PriceKnown,
 		"latency_ms", res.Usage.Latency.Milliseconds(), "ok", err == nil)
 	switch {
 	case errors.Is(err, coach.ErrRefused):
