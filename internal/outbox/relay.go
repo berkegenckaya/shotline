@@ -26,7 +26,12 @@ import (
 	"github.com/berkegenckaya/shotline/internal/platform/postgres/db"
 )
 
-var tracer = otel.Tracer("github.com/berkegenckaya/shotline/internal/outbox")
+// tracer is looked up on each use rather than kept in a variable: a
+// tracer taken from the global provider stays tied to the first provider
+// ever installed, so tests that install their own would miss spans.
+func tracer() trace.Tracer {
+	return otel.Tracer("github.com/berkegenckaya/shotline/internal/outbox")
+}
 
 // Publisher sends one message. *pubsub.Publisher implements it; tests use fakes.
 type Publisher interface {
@@ -123,7 +128,7 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 			links = append(links, trace.Link{SpanContext: sc})
 		}
 	}
-	ctx, span := tracer.Start(ctx, "outbox publish",
+	ctx, span := tracer().Start(ctx, "outbox publish",
 		trace.WithSpanKind(trace.SpanKindProducer),
 		trace.WithLinks(links...),
 		trace.WithAttributes(attribute.Int("outbox.batch_size", len(rows))))

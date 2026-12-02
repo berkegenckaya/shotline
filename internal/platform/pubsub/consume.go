@@ -14,7 +14,12 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-var tracer = otel.Tracer("github.com/berkegenckaya/shotline/internal/platform/pubsub")
+// tracer is looked up on each use rather than kept in a variable: a
+// tracer taken from the global provider stays tied to the first provider
+// ever installed, so tests that install their own would miss spans.
+func tracer() trace.Tracer {
+	return otel.Tracer("github.com/berkegenckaya/shotline/internal/platform/pubsub")
+}
 
 // Handler processes one message payload. Returning nil acks the message;
 // returning an error nacks it so Pub/Sub redelivers it with backoff, and
@@ -65,7 +70,7 @@ func Consume(ctx context.Context, c *pubsub.Client, subscriptionID string, opts 
 		// traceparent rode in the attributes); a message without one starts
 		// a new trace.
 		ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.MapCarrier(m.Attributes))
-		ctx, span := tracer.Start(ctx, "consume "+subscriptionID,
+		ctx, span := tracer().Start(ctx, "consume "+subscriptionID,
 			trace.WithSpanKind(trace.SpanKindConsumer),
 			trace.WithAttributes(
 				attribute.String("messaging.system", "gcp_pubsub"),
