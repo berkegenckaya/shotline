@@ -14,6 +14,12 @@ import (
 	gpubsub "cloud.google.com/go/pubsub/v2"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/berkegenckaya/shotline/internal/platform/pubsub"
 )
@@ -170,6 +176,75 @@ func TestPermanentFailureIsDeadLetteredAtOnce(t *testing.T) {
 	stopConsume()
 	if err := <-done; err != nil {
 		t.Fatalf("consume returned %v", err)
+	}
+}
+
+func TestConsumeContinuesTheTraceInTheAttributes(t *testing.T) {
+	rec := tracetest.NewSpanRecorder()
+	otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec)))
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	t.Cleanup(func() {
+		otel.SetTracerProvider(noop.NewTracerProvider())
+		otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator())
+	})
+
+	c := startEmulator(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if err := pubsub.EnsureTopology(ctx, c, []string{"shots"},
+		[]pubsub.Subscription{{ID: "shots.sub", Topic: "shots"}}); err != nil {
+		t.Fatal(err)
+	}
+	pub := pubsub.NewPublisher(c)
+	defer pub.Stop()
+
+	// What the relay publishes: the attributes of an outbox row written
+	// inside trace 4bf9…4736 by span 00f0…02b7.
+	const traceID, parentID = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
+	attrs := map[string]string{"event_id": "e1", "traceparent": "00-" + traceID + "-" + parentID + "-01"}
+
+	seen := make(chan trace.SpanContext, 1)
+	consumeCtx, stopConsume := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() {
+		done <- pubsub.Consume(consumeCtx, c, "shots.sub", pubsub.ConsumeOptions{MaxOutstanding: 1},
+			func(ctx context.Context, _ []byte) error {
+				seen <- trace.SpanContextFromContext(ctx)
+				return nil
+			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}()
+	if err := pub.Publish(ctx, "shots", "session-1", []byte("shot"), attrs); err != nil {
+		t.Fatal(err)
+	}
+
+	var got trace.SpanContext
+	select {
+	case got = <-seen:
+	case <-ctx.Done():
+		t.Fatal("message never handled")
+	}
+	stopConsume()
+	if err := <-done; err != nil {
+		t.Fatalf("consume returned %v", err)
+	}
+
+	// The handler runs in the request's trace, inside a span of its own
+	// whose parent is the span that wrote the event.
+	if got.TraceID().String() != traceID {
+		t.Fatalf("handler trace = %s, want %s", got.TraceID(), traceID)
+	}
+	var consumer sdktrace.ReadOnlySpan
+	for _, s := range rec.Ended() {
+		if s.SpanContext().SpanID() == got.SpanID() {
+			consumer = s
+		}
+	}
+	if consumer == nil {
+		t.Fatal("the handler's span was not recorded")
+	}
+	if consumer.Name() != "consume shots.sub" || consumer.Parent().SpanID().String() != parentID {
+		t.Errorf("span %q with parent %s; want %q under %s",
+			consumer.Name(), consumer.Parent().SpanID(), "consume shots.sub", parentID)
 	}
 }
 
