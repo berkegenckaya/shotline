@@ -1,0 +1,8 @@
+.env
+*.env.local
+/bin/
+coverage.out
+.DS_Store
+.terraform/
+*.tfstate
+*.tfstate.backup
