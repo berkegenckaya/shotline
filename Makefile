@@ -7,6 +7,8 @@ export GCP_PROJECT_ID ?= shotline-local
 # Local only: a fixed secret keeps watch links working across API restarts.
 # Deployments set their own from a secret manager.
 export LIVE_TOKEN_SECRET ?= local-dev-only-not-a-secret
+# Traces go to the Jaeger container from `make up` (http:// means no TLS).
+export OTEL_EXPORTER_OTLP_ENDPOINT ?= http://localhost:4317
 
 # Workaround for macOS machines whose Command Line Tools linker is older than
 # the installed SDK ("tapi error: unknown architecture arm64e.x1" when linking
@@ -20,9 +22,9 @@ endif
 
 .PHONY: up down migrate generate run-api run-processor device demo replay-dlq test test-short eval lint fmt
 
-up: ## start postgres + pubsub emulator and apply migrations
+up: ## start postgres, pubsub emulator and jaeger, and apply migrations
 	docker compose up -d --wait postgres
-	docker compose up -d pubsub
+	docker compose up -d pubsub jaeger
 	$(MAKE) migrate
 
 down:
