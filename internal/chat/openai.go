@@ -42,8 +42,12 @@ func (o *OpenAI) Step(ctx context.Context, req Request, onText func(string)) (Me
 		Messages: toOpenAI(req),
 		// Usage is only sent while streaming when asked for.
 		StreamOptions: openai.ChatCompletionStreamOptionsParam{IncludeUsage: openai.Bool(true)},
-		// Room for reasoning tokens as well as the reply itself.
-		MaxCompletionTokens: openai.Int(8000),
+		// The Chat Completions API refuses function tools on reasoning
+		// models unless reasoning is off ("Function tools with
+		// reasoning_effort are not supported"). The coach looks numbers up
+		// rather than working them out, so it loses little.
+		ReasoningEffort:     shared.ReasoningEffortNone,
+		MaxCompletionTokens: openai.Int(4000),
 	}
 	for _, t := range req.Tools {
 		params.Tools = append(params.Tools, openai.ChatCompletionFunctionTool(shared.FunctionDefinitionParam{
