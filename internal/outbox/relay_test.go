@@ -2,6 +2,7 @@ package outbox_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,12 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/berkegenckaya/shotline/internal/outbox"
 	"github.com/berkegenckaya/shotline/internal/platform/postgres/db"
@@ -152,6 +159,59 @@ func TestRelay(t *testing.T) {
 		}
 		if len(pub.published) != 500 || len(seen) != 500 {
 			t.Fatalf("published %d messages, %d distinct; want 500 and 500", len(pub.published), len(seen))
+		}
+	})
+	t.Run("the batch span links to each row's trace", func(t *testing.T) {
+		truncate(t, pool)
+		rec := tracetest.NewSpanRecorder()
+		tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec))
+		otel.SetTracerProvider(tp)
+		otel.SetTextMapPropagator(propagation.TraceContext{})
+		t.Cleanup(func() {
+			otel.SetTracerProvider(noop.NewTracerProvider())
+			otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator())
+		})
+
+		// Two requests, each writing one row with its own traceparent.
+		var traces []trace.TraceID
+		for i := range 2 {
+			reqCtx, span := tp.Tracer("test").Start(ctx, "request")
+			attrs := map[string]string{}
+			otel.GetTextMapPropagator().Inject(reqCtx, propagation.MapCarrier(attrs))
+			span.End()
+			traces = append(traces, span.SpanContext().TraceID())
+
+			b, _ := json.Marshal(attrs)
+			if err := db.New(pool).InsertOutbox(ctx, db.InsertOutboxParams{
+				Topic: "shots.recorded", OrderingKey: fmt.Sprint(i), Payload: []byte(`{}`), Attributes: b,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if _, err := outbox.New(pool, &fakePublisher{}, quiet).PublishBatch(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		var batch sdktrace.ReadOnlySpan
+		for _, s := range rec.Ended() {
+			if s.Name() == "outbox publish" {
+				batch = s
+			}
+		}
+		if batch == nil {
+			t.Fatal("no outbox publish span")
+		}
+		// Neither request is its parent: the batch serves both.
+		if batch.Parent().IsValid() {
+			t.Errorf("batch span has a parent %v; want a root span", batch.Parent().TraceID())
+		}
+		var linked []trace.TraceID
+		for _, l := range batch.Links() {
+			linked = append(linked, l.SpanContext.TraceID())
+		}
+		if fmt.Sprint(linked) != fmt.Sprint(traces) {
+			t.Errorf("links to %v, want %v", linked, traces)
 		}
 	})
 }

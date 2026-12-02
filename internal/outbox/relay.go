@@ -18,9 +18,15 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/berkegenckaya/shotline/internal/platform/postgres/db"
 )
+
+var tracer = otel.Tracer("github.com/berkegenckaya/shotline/internal/outbox")
 
 // Publisher sends one message. *pubsub.Publisher implements it; tests use fakes.
 type Publisher interface {
@@ -99,17 +105,38 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("claim batch: %w", err)
 	}
 
+	if len(rows) == 0 {
+		return 0, nil // an idle poll; tracing it would be noise every 200ms
+	}
+
+	attrsOf := make([]map[string]string, len(rows))
+	links := make([]trace.Link, 0, len(rows))
+	for i, row := range rows {
+		if err := json.Unmarshal(row.Attributes, &attrsOf[i]); err != nil {
+			attrsOf[i] = nil
+		}
+		// Each row carries the trace of the request that wrote it. One
+		// batch serves many requests, so the batch span links to them
+		// instead of joining any one of them as a child.
+		rowCtx := otel.GetTextMapPropagator().Extract(ctx, propagation.MapCarrier(attrsOf[i]))
+		if sc := trace.SpanContextFromContext(rowCtx); sc.IsValid() {
+			links = append(links, trace.Link{SpanContext: sc})
+		}
+	}
+	ctx, span := tracer.Start(ctx, "outbox publish",
+		trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithLinks(links...),
+		trace.WithAttributes(attribute.Int("outbox.batch_size", len(rows))))
+	defer span.End()
+
 	var published []int64
 	blocked := map[string]bool{} // ordering keys with a failed event in this batch
 
-	for _, row := range rows {
+	for i, row := range rows {
 		if row.OrderingKey != "" && blocked[row.OrderingKey] {
 			continue // keep order: don't let a later event overtake a failed one
 		}
-		var attrs map[string]string
-		if err := json.Unmarshal(row.Attributes, &attrs); err != nil {
-			attrs = nil
-		}
+		attrs := attrsOf[i]
 
 		pubCtx, cancel := context.WithTimeout(ctx, r.PublishTimeout)
 		err := r.pub.Publish(pubCtx, row.Topic, row.OrderingKey, row.Payload, attrs)
@@ -121,6 +148,7 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 			if mErr := q.MarkOutboxFailed(ctx, db.MarkOutboxFailedParams{ID: row.ID, LastError: &msg}); mErr != nil {
 				return 0, fmt.Errorf("mark failed: %w", mErr)
 			}
+			span.RecordError(err, trace.WithAttributes(attribute.Int64("outbox.id", row.ID)))
 			r.log.Warn("outbox publish failed", "outbox_id", row.ID, "topic", row.Topic, "err", err)
 			continue
 		}
@@ -135,6 +163,7 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("commit: %w", err)
 	}
+	span.SetAttributes(attribute.Int("outbox.published", len(published)))
 	if len(published) > 0 {
 		r.log.Debug("outbox batch published", "count", len(published))
 	}
