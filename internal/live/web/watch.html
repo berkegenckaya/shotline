@@ -127,6 +127,36 @@
   .chat .tool[data-state=failed] { border-color: rgba(224,71,47,.35); }
   .chat .tool[data-state=failed] .state { color: var(--stop); }
   @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* the data behind an answer, drawn from the tools' results */
+  .chat .views { display: grid; gap: 8px; }
+  .chat .views:empty { display: none; }
+  .chat .view { border: 1px solid var(--line-soft); border-radius: 10px; background: #fff; padding: 10px 12px; }
+  .chat .view h4 { margin: 0 0 8px; font-size: 12px; font-weight: 700; color: var(--ink-soft); }
+  .chat .view .row { display: grid; grid-template-columns: 118px 1fr 52px 68px; align-items: center; gap: 8px; padding: 3px 0; font-size: 13px; }
+  .chat .view .row.head { font-size: 11px; color: var(--ink-soft); font-weight: 600; padding-bottom: 2px; }
+  .chat .view .club-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chat .view .club-name i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .chat .view .num { font-family: var(--display); font-size: 18px; text-align: right; font-variant-numeric: tabular-nums; }
+  .chat .view .num small { font-family: var(--text); font-size: 10px; color: var(--ink-soft); margin-left: 2px; }
+  .chat .view .side { font-size: 12px; color: var(--ink-soft); text-align: right; white-space: nowrap; }
+  .chat .view svg { display: block; width: 100%; }
+  .chat .view svg.scatter { max-width: 340px; margin: 0 auto; }
+  .chat .view .cmp { display: grid; grid-template-columns: 118px repeat(3, 1fr); gap: 6px 8px; align-items: center; font-size: 13px; }
+  .chat .view .cmp .h { font-size: 11px; color: var(--ink-soft); font-weight: 600; text-align: right; }
+  .chat .view .cmp .cell { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .chat .view .cmp .cell b { font-family: var(--display); font-size: 17px; font-weight: 400; }
+  .chat .delta { display: inline-block; margin-left: 4px; font-size: 11px; font-weight: 700; padding: 0 5px; border-radius: 999px; }
+  .chat .delta.good { color: #1f6b3a; background: rgba(46,117,70,.14); }
+  .chat .delta.bad { color: #a8321f; background: rgba(224,71,47,.12); }
+  .chat .delta.same { color: var(--ink-soft); background: var(--line-soft); }
+
+  /* ready-made questions for an empty conversation */
+  .chat .suggest { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 12px; }
+  .chat .suggest[hidden] { display: none; }
+  .chat .suggest button { border: 1px solid var(--line-soft); background: #fff; color: var(--ink); font: 600 13px var(--text);
+                          padding: 6px 12px; border-radius: 999px; cursor: pointer; text-align: left; }
+  .chat .suggest button:hover { border-color: var(--green); color: var(--green); }
   @media (prefers-reduced-motion: reduce) {
     .chat .thinking i b, .chat .tool[data-state=running] .state::before, .chat .a.streaming .text::after { animation: none; }
   }
@@ -206,6 +236,7 @@
     <section class="board chat" id="chat" hidden>
       <div class="head"><h2>Ask the coach</h2><span class="aside">about all your sessions</span></div>
       <div class="msgs" id="chat-msgs" aria-live="polite"></div>
+      <div class="suggest" id="chat-suggest" aria-label="Suggested questions" hidden></div>
       <form id="chat-form">
         <input id="chat-q" maxlength="1000" autocomplete="off" aria-label="Your question"
                placeholder="Why does my 7 iron go right?">
@@ -311,6 +342,7 @@ function connect() {
     latestId = newest ? newest.id : null;
     setStatus(sessionOver ? "over" : "live", sessionOver ? "Session over" : "Live");
     render(null);
+    renderSuggestions(); // the club question depends on the shots
   });
   es.onerror = () => {
     // EventSource reconnects by itself unless the server refused the stream.
@@ -617,11 +649,20 @@ const TOOLS = {
 };
 const CHECK = "M3 8.5l3 3 7-7";
 
+// Dates of sessions the coach has listed, so cards and charts can say
+// "28 Nov" instead of an id.
+const sessionDates = new Map();
+const shortDate = iso => new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+function learnSessions(view) {
+  if (view && view.kind === "sessions") for (const x of view.sessions) sessionDates.set(x.id, shortDate(x.started_at));
+}
+const sessionName = id => id === sessionId ? "this session" : sessionDates.has(id) ? sessionDates.get(id) : `session ${String(id).slice(0, 8)}`;
+
 // What a call asked for, in words: "7 iron · this session · since 1 Dec".
 function describeArgs(args) {
   if (!args) return "";
   const day = d => new Date(d + "T00:00:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
-  const short = id => id === sessionId ? "this session" : `session ${String(id).slice(0, 8)}`;
+  const short = sessionName;
   const parts = [];
   if (args.club) parts.push(clubName(args.club));
   if (args.session_id) parts.push(short(args.session_id));
@@ -662,6 +703,94 @@ function setToolState(card, state, detail) {
   }
 }
 
+// ---- answer views: drawn from tool results, in yards like the answers ----
+const r0 = v => v == null ? "–" : Math.round(v);
+const side = v => { if (v == null) return "–"; const r = Math.round(v); return r === 0 ? "on line" : `${Math.abs(r)} ${r > 0 ? "R" : "L"}`; };
+const clubCell = code => el("span", { className: "club-name" }, el("i", { style: `background:${clubColor(code)}` }), clubName(code));
+
+function clubsView(clubs) {
+  const list = clubs.slice(0, 8);
+  const lo = Math.min(...list.map(c => c.carry_p10_yd)), hi = Math.max(...list.map(c => c.carry_p90_yd));
+  const span = Math.max(1, hi - lo), W = 200, H = 14, x = v => 4 + ((v - lo) / span) * (W - 8);
+  const rows = [el("div", { className: "row head" }, el("span"), el("span", { textContent: "carry, short to long shot" }),
+    el("span", { className: "side", textContent: "avg" }), el("span", { className: "side", textContent: "offline" }))];
+  for (const c of list) {
+    const bar = S("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", height: H });
+    bar.append(S("rect", { x: x(c.carry_p10_yd), y: 4, width: Math.max(3, x(c.carry_p90_yd) - x(c.carry_p10_yd)), height: 6, rx: 3, fill: clubColor(c.club), "fill-opacity": .55 }),
+               S("rect", { x: x(c.carry_avg_yd) - 1, y: 1, width: 2, height: 12, fill: "#13311f" }));
+    rows.push(el("div", { className: "row" }, clubCell(c.club), bar,
+      el("span", { className: "num" }, r0(c.carry_avg_yd), el("small", { textContent: "yd" })),
+      el("span", { className: "side", textContent: side(c.offline_avg_yd) + (c.offline_spread_yd != null ? ` ±${r0(c.offline_spread_yd)}` : "") })));
+  }
+  return rows;
+}
+
+// A change is good or bad depending on the number: more carry is good,
+// more spread is bad, offline is better closer to the line.
+function delta(a, b, better) {
+  if (a == null || b == null) return null;
+  const d = Math.round(b - a);
+  const cls = d === 0 ? "same" : (better === "higher" ? d > 0 : better === "lower" ? d < 0 : Math.abs(b) < Math.abs(a)) ? "good" : "bad";
+  const text = better === "closer" ? (d === 0 ? "=" : Math.abs(b) < Math.abs(a) ? "closer" : "wider") : `${d > 0 ? "+" : ""}${d}`;
+  return el("span", { className: `delta ${cls}`, textContent: text });
+}
+
+function compareView(v) {
+  const grid = el("div", { className: "cmp" }, el("span"),
+    el("span", { className: "h", textContent: "carry" }), el("span", { className: "h", textContent: "offline" }),
+    el("span", { className: "h", textContent: "spread" }));
+  for (const row of v.compare.slice(0, 8)) {
+    const a = row.a || {}, b = row.b || {};
+    const cell = (av, bv, fmt, better) => {
+      const c = el("span", { className: "cell" });
+      if (bv == null) c.append(el("span", { textContent: av == null ? "–" : `${fmt(av)} → –` }));
+      else c.append(el("b", { textContent: fmt(bv) }));
+      const d = delta(av, bv, better);
+      if (d) c.append(d);
+      c.title = `${sessionName(v.a.id)}: ${av == null ? "not hit" : fmt(av)} · ${sessionName(v.b.id)}: ${bv == null ? "not hit" : fmt(bv)}`;
+      return c;
+    };
+    grid.append(clubCell(row.club),
+      cell(a.carry_avg_yd, b.carry_avg_yd, v => `${r0(v)}`, "higher"),
+      cell(a.offline_avg_yd, b.offline_avg_yd, side, "closer"),
+      cell(a.offline_spread_yd, b.offline_spread_yd, v => `±${r0(v)}`, "lower"));
+  }
+  return [grid];
+}
+
+function shotsView(shots) {
+  const W = 300, H = 150, pad = 18;
+  const carries = shots.map(s => s.carry_yd), offs = shots.map(s => Math.abs(s.offline_yd));
+  const cmin = Math.min(...carries) - 5, cmax = Math.max(...carries) + 5, omax = Math.max(10, ...offs) * 1.15;
+  const X = o => W / 2 + (o / omax) * (W / 2 - pad), Y = c => H - pad - ((c - cmin) / Math.max(1, cmax - cmin)) * (H - 2 * pad);
+  const svg = S("svg", { class: "scatter", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${shots.length} shots: carry against offline` });
+  svg.append(S("line", { x1: W / 2, y1: 4, x2: W / 2, y2: H - pad + 4, stroke: "#13311f", "stroke-opacity": .25, "stroke-dasharray": "3 4" }),
+             S("text", { x: 4, y: H - 4, "font-size": 10, fill: "#5b7363" }, `${Math.round(omax)} L`),
+             S("text", { x: W - 4, y: H - 4, "font-size": 10, fill: "#5b7363", "text-anchor": "end" }, `${Math.round(omax)} R`),
+             S("text", { x: W / 2 + 4, y: 12, "font-size": 10, fill: "#5b7363" }, `${Math.round(cmax)} yd`),
+             S("text", { x: W / 2 + 4, y: H - pad - 2, "font-size": 10, fill: "#5b7363" }, `${Math.round(cmin)} yd`));
+  for (const s of shots) {
+    const dot = S("circle", { cx: X(s.offline_yd), cy: Y(s.carry_yd), r: 4, fill: clubColor(s.club), stroke: "#fff", "stroke-width": 1 });
+    dot.append(S("title", {}, `Shot ${s.seq}, ${clubName(s.club)}: ${r0(s.carry_yd)} yd, ${side(s.offline_yd)}`));
+    svg.append(dot);
+  }
+  return [svg];
+}
+
+// viewFor draws one tool result, or returns null for results with nothing
+// worth drawing next to an answer.
+function viewFor(tool, args, view) {
+  if (!view) return null;
+  learnSessions(view);
+  const body = view.kind === "clubs" ? clubsView(view.clubs)
+             : view.kind === "compare" ? compareView(view)
+             : view.kind === "shots" ? shotsView(view.shots) : null;
+  if (!body) return null;
+  const title = view.kind === "compare" ? `${sessionName(view.a.id)} → ${sessionName(view.b.id)}`
+              : [TOOLS[tool]?.name, describeArgs(args)].filter(Boolean).join(" · ");
+  return el("div", { className: "view" }, el("h4", { textContent: title }), ...body);
+}
+
 function thinking(label) {
   return el("span", { className: "thinking", role: "status" },
     el("i", {}, el("b"), el("b"), el("b")), el("span", { textContent: label }));
@@ -684,6 +813,8 @@ function chatBubble(role, text) {
   const n = el("div", { className: role === "user" ? "q" : "a" });
   if (role !== "user") n.append(el("div", { className: "tools" }));
   n.append(el("div", { className: "text", textContent: text || "" }));
+  if (role !== "user") n.append(el("div", { className: "views" }));
+  renderSuggestions();
   $("chat-msgs").append(n);
   $("chat-msgs").scrollTop = $("chat-msgs").scrollHeight;
   return n;
@@ -700,9 +831,11 @@ async function loadConversation() {
         if (m.role === "user") { chatBubble("user", m.text); bubble = null; continue; }
         bubble = bubble || chatBubble("assistant", "");
         for (const t of m.tools || []) {
+          const v = viewFor(t.name, t.args, t.view); // first, so it can name sessions for the card
           const card = toolCard(t.name, t.args);
           setToolState(card, t.failed ? "failed" : "done", t.summary);
           bubble.querySelector(".tools").append(card);
+          if (v) bubble.querySelector(".views").append(v);
         }
         if (m.text) bubble.querySelector(".text").textContent = m.text;
       }
@@ -742,7 +875,8 @@ async function* sseEvents(res) {
 
 async function ask(question) {
   chatBubble("user", question);
-  const bubble = chatBubble("assistant", ""), text = bubble.querySelector(".text"), tools = bubble.querySelector(".tools");
+  const bubble = chatBubble("assistant", ""), text = bubble.querySelector(".text"), tools = bubble.querySelector(".tools"),
+        views = bubble.querySelector(".views"), args = new Map();
   const cards = new Map(); // tool call id -> card
   let wait = thinking("Thinking");
   bubble.insertBefore(wait, text);
@@ -758,11 +892,15 @@ async function ask(question) {
       else if (event === "tool_start") {
         settle();
         const card = toolCard(data.tool, data.args);
-        cards.set(data.id, card);
+        cards.set(data.id, card); args.set(data.id, data.args);
         tools.append(card);
       } else if (event === "tool_end") {
         const card = cards.get(data.id);
         if (card) setToolState(card, data.error ? "failed" : "done", data.error || data.summary);
+        const v = viewFor(data.tool, args.get(data.id), data.view);
+        if (v) views.append(v);
+        // Sessions just listed give later cards a date; relabel the ones shown.
+        if (data.view?.kind === "sessions") for (const [id, c] of cards) c.querySelector(".what").textContent = describeArgs(args.get(id)) || "everything";
         // Tools done, the model is reading their results: say so until it writes.
         if (!wait && !text.textContent && ![...cards.values()].some(c => c.dataset.state === "running")) {
           wait = thinking("Reading the numbers"); bubble.insertBefore(wait, text);
@@ -782,6 +920,29 @@ async function ask(question) {
   }
 }
 
+// Ready-made questions while the conversation is empty. One is about the
+// club hit most in this session, when there is one.
+function renderSuggestions() {
+  const box = $("chat-suggest");
+  if (!box) return;
+  if ($("chat-msgs").children.length || !chatToken) { box.hidden = true; return; }
+  const counts = new Map();
+  for (const s of shots.values()) counts.set(s.club, (counts.get(s.club) || 0) + 1);
+  const top = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const qs = [
+    "How far do I carry each club?",
+    top ? `How consistent was my ${clubName(top).toLowerCase()} today?` : "Which club is my most consistent?",
+    "Compare this session with my previous one.",
+    "What should I work on next time?",
+  ];
+  box.replaceChildren(...qs.map(q => {
+    const b = el("button", { type: "button", textContent: q });
+    b.onclick = () => { if (!$("chat-send").disabled) ask(q); };
+    return b;
+  }));
+  box.hidden = false;
+}
+
 async function startChat() {
   if (!chatToken) return; // a plain watch link: no chat
   $("chat").hidden = false;
@@ -792,6 +953,7 @@ async function startChat() {
     $("chat-send").disabled = true;
     return;
   }
+  renderSuggestions();
   $("chat-form").onsubmit = ev => {
     ev.preventDefault();
     const q = $("chat-q").value.trim();
