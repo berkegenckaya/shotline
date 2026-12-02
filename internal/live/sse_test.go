@@ -13,6 +13,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/berkegenckaya/shotline/internal/auth"
+	"github.com/berkegenckaya/shotline/internal/coach"
+	"github.com/berkegenckaya/shotline/internal/events"
 	"github.com/berkegenckaya/shotline/internal/ingest"
 	"github.com/berkegenckaya/shotline/internal/live"
 	"github.com/berkegenckaya/shotline/internal/platform/postgres/db"
@@ -191,6 +193,44 @@ func TestStream(t *testing.T) {
 		}
 	})
 
+	t.Run("sends the coaching summary live and on reconnect", func(t *testing.T) {
+		_, body := issue(key, session.ID)
+		evs := readEvents(open(body["stream_url"])) //nolint:bodyclose // closed in open's cleanup
+		for ev := next(t, evs); ev.name != "ready"; ev = next(t, evs) {
+			if ev.name == "summary" {
+				t.Fatal("no summary may be sent before the session is coached")
+			}
+		}
+
+		data, _ := json.Marshal(coach.Summary{Headline: "Nice and straight."})
+		model, version := "fake", coach.PromptVersion
+		if err := q.SaveSessionCoaching(ctx, db.SaveSessionCoachingParams{
+			SessionID: session.ID, ShotCount: 3, Status: "ready", Coaching: data,
+			CoachModel: &model, PromptVersion: &version,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		hub.Publish(live.Event{SessionID: session.ID, Channel: events.SessionSummaryChannel})
+
+		ev := next(t, evs)
+		var c stats.Coaching
+		if err := json.Unmarshal([]byte(ev.data), &c); err != nil || ev.name != "summary" ||
+			c.Status != "ready" || c.Summary.Headline != "Nice and straight." {
+			t.Fatalf("got %s %s, want the summary", ev.name, ev.data)
+		}
+
+		// A page opened after the summary was stored gets it in the catch-up.
+		_, body = issue(key, session.ID)
+		evs = readEvents(open(body["stream_url"])) //nolint:bodyclose // closed in open's cleanup
+		got := ""
+		for ev := next(t, evs); ev.name != "ready"; ev = next(t, evs) {
+			got = ev.name
+		}
+		if got != "summary" {
+			t.Fatalf("last catch-up event before ready = %q, want summary", got)
+		}
+	})
+
 	t.Run("watch page is served with a link from the token response", func(t *testing.T) {
 		_, body := issue(key, session.ID)
 		want := "/watch/" + session.ID.String() + "?token=" + body["token"]
@@ -226,6 +266,12 @@ func TestStream(t *testing.T) {
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatal("stream still open after shutdown")
+		}
+		// Every open stream ends, each on its own goroutine; give the
+		// others a moment to run their deferred unsubscribe.
+		deadline := time.Now().Add(5 * time.Second)
+		for hub.Subscribers(session.ID) != 0 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
 		}
 		if n := hub.Subscribers(session.ID); n != 0 {
 			t.Errorf("subscribers = %d after shutdown, want 0", n)

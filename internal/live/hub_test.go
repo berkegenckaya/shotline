@@ -138,7 +138,7 @@ func TestListen(t *testing.T) {
 
 	hub := live.NewHub(quiet, 4)
 	done := make(chan error, 1)
-	go func() { done <- hub.Listen(ctx, pool, "test_channel") }()
+	go func() { done <- hub.Listen(ctx, pool, "test_channel", "other_channel") }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -152,12 +152,13 @@ func TestListen(t *testing.T) {
 
 	// notifyUntilReceived repeats the NOTIFY because LISTEN may not be in
 	// place yet when the test starts (or right after a reconnect).
-	notifyUntilReceived := func(want live.Event) {
+	notifyUntilReceived := func(channel string, want live.Event) {
 		t.Helper()
 		payload, _ := json.Marshal(want)
+		want.Channel = channel // not in the payload: set from where it arrived
 		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
-			if _, err := pool.Exec(ctx, "SELECT pg_notify('test_channel', $1)", string(payload)); err != nil {
+			if _, err := pool.Exec(ctx, "SELECT pg_notify($1, $2)", channel, string(payload)); err != nil {
 				t.Fatal(err)
 			}
 			select {
@@ -173,7 +174,11 @@ func TestListen(t *testing.T) {
 	}
 
 	t.Run("delivers notifications", func(t *testing.T) {
-		notifyUntilReceived(live.Event{SessionID: session, ShotID: uuid.New()})
+		notifyUntilReceived("test_channel", live.Event{SessionID: session, ShotID: uuid.New()})
+	})
+
+	t.Run("tells channels apart", func(t *testing.T) {
+		notifyUntilReceived("other_channel", live.Event{SessionID: session})
 	})
 
 	t.Run("reconnects after the connection is killed", func(t *testing.T) {
@@ -183,6 +188,6 @@ func TestListen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		notifyUntilReceived(live.Event{SessionID: session, ShotID: uuid.New()})
+		notifyUntilReceived("test_channel", live.Event{SessionID: session, ShotID: uuid.New()})
 	})
 }

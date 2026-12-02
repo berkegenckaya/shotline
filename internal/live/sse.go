@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/berkegenckaya/shotline/internal/auth"
+	"github.com/berkegenckaya/shotline/internal/events"
 	"github.com/berkegenckaya/shotline/internal/platform/httpx"
 	"github.com/berkegenckaya/shotline/internal/stats"
 )
@@ -161,6 +162,17 @@ func (h *Handler) stream(w http.ResponseWriter, r *http.Request) {
 			if !open {
 				return // dropped as too slow; the client reconnects and catches up
 			}
+			if ev.Channel == events.SessionSummaryChannel {
+				c, err := h.stats.SessionCoaching(ctx, sessionID)
+				if err != nil {
+					h.log.WarnContext(ctx, "live summary lookup failed", "session_id", sessionID, "err", err)
+					continue
+				}
+				if send("summary", c) != nil {
+					return
+				}
+				continue
+			}
 			shot, err := h.stats.SessionShot(ctx, sessionID, ev.ShotID)
 			if err != nil {
 				h.log.WarnContext(ctx, "live shot lookup failed", "shot_id", ev.ShotID, "err", err)
@@ -192,10 +204,21 @@ func (h *Handler) catchUp(ctx context.Context, sessionID uuid.UUID, send func(st
 			sent++
 		}
 		if page.NextCursor == "" {
-			return send("ready", map[string]int{"shots": sent})
+			break
 		}
 		cursor = page.NextCursor
 	}
+	// A closed session may already have its summary.
+	c, err := h.stats.SessionCoaching(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if c.Status != "pending" {
+		if err := send("summary", c); err != nil {
+			return err
+		}
+	}
+	return send("ready", map[string]int{"shots": sent})
 }
 
 // writeEvent writes one SSE event. JSON never contains a raw newline, so
