@@ -165,7 +165,7 @@ starts again, which is what the outbox is for.
 | A chat must be resumable and auditable | Append-only history in Postgres (a trigger rejects updates and deletes); turns written at the seq they were answered from, so racing turns conflict instead of interleaving | [`internal/chat/store.go`](internal/chat/store.go) |
 | Watch and chat tokens carry the same claims | The purpose is signed into every token, so one kind never passes as the other even with a shared secret | [`internal/auth/token.go`](internal/auth/token.go) |
 | A trace stops at the outbox: the request is long finished when the relay publishes | The W3C `traceparent` is stored in the outbox row's attributes and continued by the consumer; each relay batch links to the requests it serves instead of pretending to be their child | [`internal/ingest`](internal/ingest/service.go), [`consume.go`](internal/platform/pubsub/consume.go), [ADR 0016](docs/adr/0016-opentelemetry-traces-carried-through-the-outbox.md) |
-| Deploys must not hang on open streams | Streams end on shutdown; the server drains in-flight requests on SIGTERM | [`cmd/ingest-api`](cmd/ingest-api/main.go) |
+| Deploys must not hang on open streams | Streams end on shutdown; the server drains in-flight requests on SIGTERM | [`internal/ingestapi`](internal/ingestapi/ingestapi.go), [`httpx/server.go`](internal/platform/httpx/server.go) |
 
 The stack is deliberately plain: the standard library's `net/http`,
 `pgx` with `sqlc`-generated queries, `goose` migrations and `slog`. The
@@ -237,8 +237,10 @@ make test-short   # unit tests only, no Docker
 Integration tests run against a real PostgreSQL in a container and against
 the Pub/Sub emulator. They cover failure paths as well as happy paths: a
 killed database connection, a slow subscriber, retried requests, poison
-messages. CI runs them, the linters and a module tidiness check on every
-pull request.
+messages. CI runs them on every pull request, with the linters, a check
+that generated code and modules are up to date, `terraform validate`,
+and a lint of the OpenAPI description plus a test that it names exactly
+the routes the API serves.
 
 `make load` runs a k6 load test: 50 launch monitors at once. Shot writes
 stay at 7.6 ms p95, and the first run found the real limit further back:
@@ -258,9 +260,10 @@ cmd/
 internal/
   ingest/        sessions and shots, validation, idempotency
   ingestapi/     the API's wiring, shared by cmd/ingest-api and cmd/server
-  outbox/        relay from the outbox table to Pub/Sub
-  processor/     shot-metrics consumer
+  outbox/        relay from the outbox table to the broker
+  processor/     consumers: shot metrics, coaching when a session closes
   physics/       ball-flight model
+  units/         mph, yards and SI conversions
   stats/         read queries and pagination
   live/          LISTEN/NOTIFY hub, SSE, watch page
   coach/         session coaching summaries
