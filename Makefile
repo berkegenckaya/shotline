@@ -20,7 +20,7 @@ export SDKROOT ?= $(XCODE_SDK)
 endif
 endif
 
-.PHONY: up down migrate generate run-api run-processor device demo load replay-dlq test test-short eval lint fmt demo-on demo-off demo-status
+.PHONY: up down migrate generate run-api run-processor device demo load replay-dlq test test-short eval lint fmt demo-on demo-off demo-status openapi-lint
 
 up: ## start postgres, pubsub emulator and jaeger, and apply migrations
 	docker compose up -d --wait postgres
@@ -64,6 +64,9 @@ test-short: ## unit tests only, no Docker needed
 
 lint:
 	golangci-lint run
+
+openapi-lint: ## lint openapi/openapi.yaml (needs Node for npx)
+	npx -y @redocly/cli@2.87.0 lint --config openapi/redocly.yaml openapi/openapi.yaml
 
 fmt:
 	gofmt -w .

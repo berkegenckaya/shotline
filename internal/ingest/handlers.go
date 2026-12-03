@@ -24,7 +24,7 @@ func NewHandler(svc *Service, log *slog.Logger) *Handler {
 }
 
 // Register mounts the device-facing routes on mux behind authentication.
-func (h *Handler) Register(mux *http.ServeMux) {
+func (h *Handler) Register(mux httpx.Router) {
 	authed := auth.Middleware(h.svc)
 	mux.Handle("POST /v1/sessions", authed(http.HandlerFunc(h.startSession)))
 	mux.Handle("POST /v1/sessions/{id}/shots", authed(http.HandlerFunc(h.recordShot)))

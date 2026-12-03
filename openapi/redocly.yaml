@@ -1,0 +1,16 @@
+# Lint rules for openapi.yaml: Redocly's recommended set, minus four that
+# do not fit this API. Run: make openapi-lint
+extends:
+  - recommended
+rules:
+  # The second server is localhost on purpose: it is how the API is run.
+  no-server-example.com: off
+  # Health checks and HTML pages have no client errors to describe.
+  operation-4xx-response: off
+  # /demo answers with a redirect by design.
+  operation-2xx-response: off
+  # The SSE event payloads (StreamReady, ChatEvent) are linked from the
+  # stream descriptions: OpenAPI 3.1 cannot attach a schema to each event.
+  no-unused-components: off
+  # The repository has no license file, so the description names none.
+  info-license: off

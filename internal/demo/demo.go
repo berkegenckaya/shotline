@@ -70,7 +70,7 @@ func NewHandler(st SessionChecker, watch, chat *auth.Tokens, session *Session, l
 }
 
 // Register mounts GET / (exactly, not every path) and GET /demo.
-func (h *Handler) Register(mux *http.ServeMux) {
+func (h *Handler) Register(mux httpx.Router) {
 	mux.HandleFunc("GET /{$}", h.index)
 	mux.HandleFunc("GET /demo", h.open)
 }
